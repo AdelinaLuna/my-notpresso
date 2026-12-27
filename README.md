@@ -132,6 +132,12 @@ This project stands on the shoulders of several excellent open-source projects a
 * **[bulldog5046 / tikismoke (`bulldog5046/ha_nespresso_integration`)](https://github.com/bulldog5046/ha_nespresso_integration)**:
   Home Assistant Bluetooth integration for connected Nespresso machines, and documenting the critical hardware caveat regarding the 25-pairing EEPROM memory limit on Nespresso Bluetooth modules.
 
+### Assets and third-party material
+
+* **App icon:** the cup glyph is `free_breakfast` from [Google Material Icons](https://github.com/google/material-design-icons) (Apache License 2.0). The white-cup-on-teal look is inspired by the icon of the [Caffeine](https://play.google.com/store/apps/details?id=moe.zhs.caffeine) app (`moe.zhs.caffeine`); its artwork is not copied into this repository.
+* **User manual:** `documentation/NespressoExpertEN350G.pdf` is the official manual, copyright of its owner. It is not covered by this project's MIT License.
+* **Trademarks:** Nespresso is a trademark of its owner. This is an unofficial project, not affiliated with or endorsed by Nespresso.
+
 ---
 
 ## 8. License

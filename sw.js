@@ -6,6 +6,7 @@ const ASSETS = [
   './styles.css',
   './app.js',
   './manifest.json',
+  './icon.svg',
   './documentation/NespressoExpertEN350G.pdf'
 ];
 
