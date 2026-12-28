@@ -1787,6 +1787,90 @@ test('Fix [v0.14.7]: 2-stage split pauses cleanly on 0x24 0x12 and auto-launches
   assert.equal(txs.length, 2);
 });
 
+// =========================================================================
+// SUITE 3: Post-emptying lockout (Feature #17)
+// =========================================================================
+
+const LOCKOUT_KEY = 'notpresso_emptying_lockout_until';
+
+function sendMachineState(h, code) {
+  const uuids = h.eval('BLE_UUIDS');
+  // stateCode = bits 12..15 (low nibble of byte 1); lid closed = bit 46 set (0x02 in byte 5)
+  h.ctx.handleRawCharacteristicBytes(uuids.CHAR_MACHINE_STATUS, new Uint8Array([0x00, code, 0x00, 0x00, 0x00, 0x02]));
+}
+
+test('Feature [#17]: 7 -> 9 starts a 10-minute lockout; a repeated 9 does not restart it', () => {
+  const h = createAppHarness();
+  const el = h.getEl();
+  const before = Date.now();
+
+  sendMachineState(h, 7);
+  assert.equal(h.storage.has(LOCKOUT_KEY), false);
+  sendMachineState(h, 9);
+
+  const until = Number(h.storage.get(LOCKOUT_KEY));
+  assert.ok(until >= before + 600000 && until <= Date.now() + 600000, 'lockout ends 10 min after transition');
+  assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), false);
+  assert.match(el.emptyingLockoutCountdown.textContent, /^(10:00|09:59)$/);
+  assert.equal(el.emptyingLockoutAnnounce.textContent.includes('10 minutes'), true);
+  assert.doesNotMatch(el.ledBannerTitle.textContent, /Standby/);
+
+  const intervalsAfterStart = h.activeIntervals.size;
+  sendMachineState(h, 9);
+  assert.equal(Number(h.storage.get(LOCKOUT_KEY)), until, 'repeated 9 keeps the original end');
+  assert.equal(h.activeIntervals.size, intervalsAfterStart, 'no extra interval');
+});
+
+test('Feature [#17]: 9 not preceded by 7 does not start a lockout', () => {
+  const h = createAppHarness();
+  const el = h.getEl();
+
+  sendMachineState(h, 2);
+  sendMachineState(h, 9);
+  assert.equal(h.storage.has(LOCKOUT_KEY), false);
+  assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), true);
+  assert.match(el.ledBannerTitle.textContent, /Standby/);
+});
+
+test('Feature [#17]: countdown survives reload from localStorage and expiry clears it', () => {
+  const seed = Date.now() + 300000;
+  const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: String(seed) } });
+  const el = h.getEl();
+  assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), false);
+  assert.match(el.emptyingLockoutCountdown.textContent, /^(05:00|04:59)$/);
+  assert.equal(h.activeIntervals.size, 1, 'single ticker interval');
+
+  // Expire: next tick hides banner, removes storage, stops interval
+  h.getState().emptyingLockoutUntil = Date.now() - 1;
+  h.eval('tickEmptyingLockout()');
+  assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), true);
+  assert.equal(h.storage.has(LOCKOUT_KEY), false);
+  assert.equal(h.getEl().ledTelematicsBanner.classList.contains('hidden'), true, 'expiry does not reveal LED banner while disconnected');
+  assert.equal(h.eval('emptyingLockoutTimer'), null);
+  assert.equal(h.activeIntervals.size, 0);
+});
+
+test('Feature [#17]: garbage, expired, or >10 min stored values are ignored and removed', () => {
+  const bad = ['not-a-number', '', String(Date.now() - 1000), String(Date.now() + 700000)];
+  for (const raw of bad) {
+    const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: raw } });
+    assert.equal(h.storage.has(LOCKOUT_KEY), false, `removed: "${raw}"`);
+    assert.equal(h.getEl().emptyingLockoutBanner.classList.contains('hidden'), true, `hidden: "${raw}"`);
+    assert.equal(h.getState().emptyingLockoutUntil, 0, `inactive: "${raw}"`);
+  }
+});
+
+test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide with required copy', () => {
+  const descaleIdx = INDEX_HTML.indexOf('id="cardDescalingGuide"');
+  const emptyIdx = INDEX_HTML.indexOf('id="cardEmptyingSystem"');
+  assert.ok(descaleIdx !== -1 && emptyIdx > descaleIdx, 'card follows Descaling Guide');
+  const card = INDEX_HTML.slice(emptyIdx, INDEX_HTML.indexOf('</main>', emptyIdx));
+  assert.match(card, /Steam may come out of outlet\./);
+  assert.match(card, /The machine remains blocked for 10 minutes after emptying!/);
+  assert.match(card, /Hold the <strong>Brew<\/strong> button for 6 seconds/);
+  assert.match(card, /typo in the manual/);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;

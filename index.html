@@ -79,6 +79,14 @@
         </div>
         <button type="button" id="btnJumpToDescale" class="btn-xs hidden">Descale Guide ↗</button>
       </div>
+
+      <!-- Post-emptying lockout (countdown is aria-hidden; screen readers get start/end via #emptyingLockoutAnnounce) -->
+      <div id="emptyingLockoutBanner" class="alert alert-warning hidden" style="margin-top:10px;">
+        <strong>Machine blocked after emptying.</strong>
+        Hardware blocks brewing (buttons and BLE) until the timer ends.
+        <span id="emptyingLockoutCountdown" class="mini-pill" aria-hidden="true">10:00</span>
+      </div>
+      <p id="emptyingLockoutAnnounce" class="sr-only" role="status"></p>
     </section>
 
     <!-- Navigation Tabs -->
@@ -803,6 +811,31 @@
             </tbody>
           </table>
         </details>
+      </div>
+
+      <!-- Emptying the System / Frost Protection (EN 350.G Manual p. 16) -->
+      <div id="cardEmptyingSystem" class="card">
+        <h2 class="card-title" style="margin-bottom:4px;">💧 Emptying the System / Frost Protection</h2>
+        <p class="card-desc" style="margin-top:4px; margin-bottom:10px;">
+          Empties the internal water circuit, e.g. before frost or long storage.
+        </p>
+        <div class="alert alert-warning" style="margin-bottom:10px;">
+          <strong>Steam may come out of outlet.</strong><br>
+          <strong>The machine remains blocked for 10 minutes after emptying!</strong>
+        </div>
+        <ol class="guide-box" style="padding-left:30px; font-size:13px; line-height:1.5;">
+          <li>Remove the water tank.</li>
+          <li>Place a container under the coffee outlet.</li>
+          <li>Empty and replace the drip tray.</li>
+          <li>Turn the machine OFF with the capsule slider closed.</li>
+          <li>Hold the <strong>Brew</strong> button for 6 seconds.</li>
+          <li>Select <strong>Espresso</strong> and press <strong>Brew</strong>.</li>
+          <li>Turn the <strong>Temperature</strong> dial to maximum and press <strong>Brew</strong>.</li>
+          <li>The machine turns OFF automatically.</li>
+        </ol>
+        <small class="field-hint">
+          Manual p. 16, step 3 says "To factory reset, turn temperature dial up to maximum" under Emptying the System. That is a typo in the manual: this procedure empties the system, it does not factory reset.
+        </small>
       </div>
     </main>
 
