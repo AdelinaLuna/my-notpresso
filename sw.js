@@ -43,6 +43,7 @@ const ASSETS = [
   './src/core/telemetry.js',
   './src/core/drinks.js',
   './src/core/brew.js',
+  './src/core/craft.js',
   './src/core/version.js',
   './src/core/manual.js',
   './src/core/machine.js',

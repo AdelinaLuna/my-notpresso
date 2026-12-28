@@ -22,10 +22,14 @@ import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descale
 import { isManualSectionShown, manualPdfUrl } from './src/core/manual.js';
 import { createBrew } from './src/core/brew.js';
 import {
-  TEMP_MODES, getTempLabel, getShortTempLabel, formatMmSs, snapCoffeeVolume, snapWaterVolume, isTwoStagePreset,
+  TEMP_MODES, getTempLabel, getShortTempLabel, formatMmSs, isTwoStagePreset,
   resetPresetTweak, presetVolumeLabel, presetSubtitle, presetActionText, getRecipeTempKey, effectiveRecipeTempMode,
   recipeTotalMl, recipeDetailText, renameRecipe, deleteRecipe, restoreCuratedRecipes
 } from './src/core/drinks.js';
+import {
+  settleCustomRecipe, stepCustomVolume, loadGreatAmericano, loadCustomRecipe, saveCustomRecipe, updateCustomRecipe,
+  CYCLE_TEMPLATES, cycleOfRecipe, saveCycle
+} from './src/core/craft.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -747,40 +751,16 @@ async function triggerPostBrewTopUp(kind) {
 
 // 13. Custom Recipe & ZeroOrRangeValue Snap Logic (0 or 15..130ml Coffee, 0 or 25..300ml Water)
 function updateCustomRecipeSummary() {
-  const coffee = snapCoffeeVolume(el.sliderCoffeeMl.value);
-  const water = snapWaterVolume(el.sliderWaterMl.value);
-  el.sliderCoffeeMl.value = coffee;
-  el.sliderWaterMl.value = water;
-
-  state.customCoffeeMl = coffee;
-  state.customWaterMl = water;
-
-  el.valCoffeeMl.textContent = `${coffee} ml`;
-  el.valWaterMl.textContent = `${water} ml`;
-
-  const total = coffee + water;
+  state.customCoffeeMl = el.sliderCoffeeMl.value;
+  state.customWaterMl = el.sliderWaterMl.value;
+  const { total, profile, actionText } = settleCustomRecipe(state);
+  el.sliderCoffeeMl.value = state.customCoffeeMl;
+  el.sliderWaterMl.value = state.customWaterMl;
+  el.valCoffeeMl.textContent = `${state.customCoffeeMl} ml`;
+  el.valWaterMl.textContent = `${state.customWaterMl} ml`;
   el.valTotalMl.textContent = `${total} ml`;
-
-  // EditableRecipeMapper.getMatchingVolume classification
-  let profile = '';
-  if (coffee === 0 && water > 0) {
-    profile = 'Pure Hot Water';
-  } else if (water === 0) {
-    if (coffee <= 25) profile = 'Ristretto (Pure)';
-    else if (coffee <= 40) profile = 'Espresso (Pure)';
-    else profile = 'Lungo (Pure)';
-  } else {
-    const ratio = (water / coffee).toFixed(1);
-    const kind = state.customSequence === 'water-first' ? 'Long Black' : 'Americano';
-    profile = `${kind} (1:${ratio})`;
-  }
   el.valRatio.textContent = profile;
-
-  const isSplit = coffee > 0 && water > 0 && state.customCoffeeTemp !== state.customWaterTemp;
-  state.customSplitTemp = isSplit;
-  el.btnBrewCustomLabel.textContent = isSplit
-    ? `Start 2-Stage Split-Temp (${total} ml)`
-    : `Start Custom Extraction (${total} ml)`;
+  el.btnBrewCustomLabel.textContent = actionText;
 }
 
 function updateCupRangeHint() {
@@ -1159,38 +1139,16 @@ function editRecipeInCustomTab(idx) {
   if (!r) return;
 
   if (r.kind === 'bloom') {
-    state.bloomPhase1Ml = r.phase1Ml || 40;
-    state.bloomWaitSec = r.waitSec || 60;
-    state.bloomPhase2Ml = r.phase2Ml || 130;
-    state.bloomTemp = r.temp !== undefined ? r.temp : 2;
+    showBloomCycle(cycleOfRecipe(r));
     state.editingRecipeId = r.id;
-
-    el.sliderBloomPhase1Ml.value = state.bloomPhase1Ml;
-    el.valBloomPhase1Ml.textContent = `${state.bloomPhase1Ml} ml`;
-    el.sliderBloomWaitSec.value = state.bloomWaitSec;
-    el.valBloomWaitSec.textContent = `${state.bloomWaitSec} sec`;
-    el.sliderBloomPhase2Ml.value = state.bloomPhase2Ml;
-    el.valBloomPhase2Ml.textContent = `${state.bloomPhase2Ml} ml`;
     if (el.inputBloomRecipeName) el.inputBloomRecipeName.value = r.name;
-
-    el.tempButtonsBloom.forEach(b => {
-      b.classList.toggle('active', parseInt(b.dataset.temp, 10) === state.bloomTemp);
-    });
-
     switchTab('tab-bloom');
     showToast(`Loaded "${r.name}" in Bloom/Clean tab`);
     return;
   }
 
   // Custom recipe
-  state.customCoffeeMl = r.coffeeMl !== undefined ? r.coffeeMl : 40;
-  state.customWaterMl = r.waterMl !== undefined ? r.waterMl : 160;
-  state.customSplitTemp = !!r.splitTemp;
-  state.customCoffeeTemp = r.coffeeTemp !== undefined ? r.coffeeTemp : (r.temp !== undefined ? r.temp : 2);
-  state.customWaterTemp = r.waterTemp !== undefined ? r.waterTemp : (r.temp !== undefined ? r.temp : 1);
-  state.customTemp = r.temp !== undefined ? r.temp : 0;
-  state.customSequence = r.seq || 'coffee-first';
-  state.editingRecipeId = r.id;
+  loadCustomRecipe(state, r);
 
   if (el.inputCustomRecipeName) el.inputCustomRecipeName.value = r.name;
   if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
@@ -1200,107 +1158,51 @@ function editRecipeInCustomTab(idx) {
   showToast(`Loaded "${r.name}" for editing`);
 }
 
-function saveCurrentCustomRecipe() {
-  const inputName = el.inputCustomRecipeName ? el.inputCustomRecipeName.value.trim() : '';
-  const isSplit = state.customCoffeeMl > 0 && state.customWaterMl > 0 && state.customCoffeeTemp !== state.customWaterTemp;
-  state.customSplitTemp = isSplit;
-  const defaultName = isSplit
-    ? 'Split-Temp Americano'
-    : (state.customCoffeeMl === 0 ? 'Hot Water Dispense' : `${state.customCoffeeMl}ml Coffee Recipe`);
-  const name = inputName || defaultName;
+function showBloomCycle({ phase1Ml, waitSec, phase2Ml, temp }) {
+  state.bloomPhase1Ml = phase1Ml;
+  state.bloomWaitSec = waitSec;
+  state.bloomPhase2Ml = phase2Ml;
+  state.bloomTemp = temp;
+  el.sliderBloomPhase1Ml.value = phase1Ml;
+  el.valBloomPhase1Ml.textContent = `${phase1Ml} ml`;
+  el.sliderBloomWaitSec.value = waitSec;
+  el.valBloomWaitSec.textContent = `${waitSec} sec`;
+  el.sliderBloomPhase2Ml.value = phase2Ml;
+  el.valBloomPhase2Ml.textContent = `${phase2Ml} ml`;
+  el.tempButtonsBloom.forEach(b => b.classList.toggle('active', parseInt(b.dataset.temp, 10) === temp));
+}
 
-  const newRecipe = {
-    id: Date.now().toString(),
-    name: name,
-    kind: 'custom',
-    coffeeMl: state.customCoffeeMl,
-    waterMl: state.customWaterMl,
-    splitTemp: isSplit,
-    coffeeTemp: state.customCoffeeTemp,
-    waterTemp: state.customWaterTemp,
-    temp: state.customCoffeeMl === 0 ? state.customWaterTemp : state.customCoffeeTemp,
-    seq: state.customSequence
-  };
-
-  state.savedRecipes.unshift(newRecipe);
-  state.editingRecipeId = newRecipe.id;
-  if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
+function showSaved(recipe, toastText) {
+  state.editingRecipeId = recipe.id;
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
-  showToast(`Saved "${newRecipe.name}" to Library!`);
+  showToast(toastText);
+}
+
+function saveCurrentCustomRecipe() {
+  const inputName = el.inputCustomRecipeName ? el.inputCustomRecipeName.value.trim() : '';
+  const recipe = saveCustomRecipe(state, inputName);
+  if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
+  showSaved(recipe, `Saved "${recipe.name}" to Library!`);
 }
 
 function updateCurrentCustomRecipe() {
-  if (!state.editingRecipeId) {
-    saveCurrentCustomRecipe();
-    return;
-  }
-  const idx = state.savedRecipes.findIndex(r => r.id === state.editingRecipeId);
-  if (idx === -1) {
-    saveCurrentCustomRecipe();
-    return;
-  }
-
   const inputName = el.inputCustomRecipeName ? el.inputCustomRecipeName.value.trim() : '';
-  const existing = state.savedRecipes[idx];
-  existing.name = inputName || existing.name;
-  const isSplit = state.customCoffeeMl > 0 && state.customWaterMl > 0 && state.customCoffeeTemp !== state.customWaterTemp;
-  state.customSplitTemp = isSplit;
-  existing.coffeeMl = state.customCoffeeMl;
-  existing.waterMl = state.customWaterMl;
-  existing.splitTemp = isSplit;
-  existing.coffeeTemp = state.customCoffeeTemp;
-  existing.waterTemp = state.customWaterTemp;
-  existing.temp = state.customCoffeeMl === 0 ? state.customWaterTemp : state.customCoffeeTemp;
-  existing.seq = state.customSequence;
-  delete state.recipeTempOverrides[getRecipeTempKey(existing, idx)];
-
-  persistSavedRecipes();
-  renderLibrary();
-  renderFavoritesOnHome();
-  showToast(`Updated "${existing.name}"!`);
+  const { recipe, updated } = updateCustomRecipe(state, inputName);
+  if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
+  showSaved(recipe, updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
 }
 
 function saveCurrentBloomRecipe() {
   const inputName = el.inputBloomRecipeName ? el.inputBloomRecipeName.value.trim() : '';
-  const existingIdx = state.editingRecipeId
-    ? state.savedRecipes.findIndex(r => r.id === state.editingRecipeId && r.kind === 'bloom')
-    : -1;
-
-  if (existingIdx !== -1) {
-    const existing = state.savedRecipes[existingIdx];
-    existing.name = inputName || existing.name;
-    existing.phase1Ml = state.bloomPhase1Ml;
-    existing.waitSec = state.bloomWaitSec;
-    existing.phase2Ml = state.bloomPhase2Ml;
-    existing.temp = state.bloomTemp;
-    delete state.recipeTempOverrides[getRecipeTempKey(existing, existingIdx)];
-    persistSavedRecipes();
-    renderLibrary();
-    renderFavoritesOnHome();
-    showToast(`Updated "${existing.name}"`);
-    return;
-  }
-
-  const name = inputName || 'Cleaning Capsule Cycle';
-  const newRecipe = {
-    id: Date.now().toString(),
-    name: name,
-    kind: 'bloom',
+  const { recipe, updated } = saveCycle(state, state.editingRecipeId, inputName, {
     phase1Ml: state.bloomPhase1Ml,
     waitSec: state.bloomWaitSec,
     phase2Ml: state.bloomPhase2Ml,
-    temp: state.bloomTemp,
-    mode: 'water-pause'
-  };
-
-  state.savedRecipes.unshift(newRecipe);
-  state.editingRecipeId = newRecipe.id;
-  persistSavedRecipes();
-  renderLibrary();
-  renderFavoritesOnHome();
-  showToast(`Saved "${newRecipe.name}"`);
+    temp: state.bloomTemp
+  });
+  showSaved(recipe, updated ? `Updated "${recipe.name}"` : `Saved "${recipe.name}"`);
 }
 
 function restoreCuratedFavorites() {
@@ -1786,13 +1688,9 @@ function initListeners() {
   }
 
   el.btnLoadGreatAmericano.addEventListener('click', () => {
-    state.customCoffeeMl = 40;
-    state.customWaterMl = 160;
-    state.customCoffeeTemp = 2;
-    state.customWaterTemp = 1;
-    state.customSplitTemp = true;
-    setCustomStageOrder('water-first');
-    showToast('Loaded Great Americano XL (160ml @ Warm → 40ml @ Max)');
+    const message = loadGreatAmericano(state);
+    syncCustomRecipeUI();
+    showToast(message);
   });
 
   el.tempButtonsCoffee.forEach(btn => {
@@ -1815,19 +1713,9 @@ function initListeners() {
   // Fine-tune +/- buttons
   document.querySelectorAll('.btn-step').forEach(btn => {
     btn.addEventListener('click', () => {
-      const target = btn.dataset.target;
-      const delta = parseInt(btn.dataset.delta, 10);
-      if (target === 'coffee') {
-        let next = state.customCoffeeMl + delta;
-        if (state.customCoffeeMl === 0 && delta > 0) next = 15;
-        else if (state.customCoffeeMl === 15 && delta < 0) next = 0;
-        el.sliderCoffeeMl.value = Math.max(0, Math.min(130, next));
-      } else {
-        let next = state.customWaterMl + delta;
-        if (state.customWaterMl === 0 && delta > 0) next = 25;
-        else if (state.customWaterMl <= 25 && delta < 0) next = 0;
-        el.sliderWaterMl.value = Math.max(0, Math.min(300, next));
-      }
+      stepCustomVolume(state, btn.dataset.target, parseInt(btn.dataset.delta, 10));
+      el.sliderCoffeeMl.value = state.customCoffeeMl;
+      el.sliderWaterMl.value = state.customWaterMl;
       updateCustomRecipeSummary();
     });
   });
@@ -1861,26 +1749,16 @@ function initListeners() {
   if (el.btnRestoreCurated) el.btnRestoreCurated.addEventListener('click', restoreCuratedFavorites);
 
   // Tab 3: Bloom & Cleaning Capsule Lab
-  function applyBloomTemplate(p1, wait, p2, temp, activeBtn) {
+  function applyBloomTemplate(template, activeBtn) {
     state.editingRecipeId = null;
     [el.btnPresetCleaning, el.btnPresetBloomEsp, el.btnPresetBloomLungo].forEach(b => b.classList.remove('active-chip'));
     if (activeBtn) activeBtn.classList.add('active-chip');
-    state.bloomPhase1Ml = p1;
-    state.bloomWaitSec = wait;
-    state.bloomPhase2Ml = p2;
-    state.bloomTemp = temp;
-    el.sliderBloomPhase1Ml.value = p1;
-    el.valBloomPhase1Ml.textContent = `${p1} ml`;
-    el.sliderBloomWaitSec.value = wait;
-    el.valBloomWaitSec.textContent = `${wait} sec`;
-    el.sliderBloomPhase2Ml.value = p2;
-    el.valBloomPhase2Ml.textContent = `${p2} ml`;
-    el.tempButtonsBloom.forEach(b => b.classList.toggle('active', parseInt(b.dataset.temp, 10) === temp));
+    showBloomCycle(template);
   }
 
-  el.btnPresetCleaning.addEventListener('click', () => applyBloomTemplate(40, 60, 130, 2, el.btnPresetCleaning));
-  el.btnPresetBloomEsp.addEventListener('click', () => applyBloomTemplate(15, 10, 30, 2, el.btnPresetBloomEsp));
-  el.btnPresetBloomLungo.addEventListener('click', () => applyBloomTemplate(15, 12, 95, 0, el.btnPresetBloomLungo));
+  el.btnPresetCleaning.addEventListener('click', () => applyBloomTemplate(CYCLE_TEMPLATES.cleaning, el.btnPresetCleaning));
+  el.btnPresetBloomEsp.addEventListener('click', () => applyBloomTemplate(CYCLE_TEMPLATES.bloomEspresso, el.btnPresetBloomEsp));
+  el.btnPresetBloomLungo.addEventListener('click', () => applyBloomTemplate(CYCLE_TEMPLATES.bloomLungo, el.btnPresetBloomLungo));
 
   el.sliderBloomPhase1Ml.addEventListener('input', () => {
     state.bloomPhase1Ml = parseInt(el.sliderBloomPhase1Ml.value, 10);
