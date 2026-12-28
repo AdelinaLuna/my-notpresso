@@ -73,8 +73,8 @@ export function currentUi(page, machine) {
     },
 
     // Saved tab
-    async expectLibraryCount(text) {
-      await expect(byId('libraryCount')).toHaveText(text);
+    async libraryCount() {
+      return parseInt(await byId('libraryCount').textContent(), 10);
     },
     async expectLibraryItem(name) {
       await expect(libraryItem(name)).toBeVisible();
