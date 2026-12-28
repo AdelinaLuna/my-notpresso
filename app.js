@@ -1219,16 +1219,7 @@ function handleRawCharacteristicBytes(uuid, bytes) {
       ? (state.capsuleStock !== null && state.capsuleStock < 1023 ? `Auth OK • ${state.capsuleStock}` : 'Auth OK (2)')
       : `Unpaired (${pairingState})`;
 
-    updateLedTelematicsBanner({
-      stateCode,
-      descalingNeeded,
-      waterTankEmpty,
-      capsuleContainerFull,
-      sliderOpen: state.sliderOpen,
-      capsuleStockLow,
-      errorPresent,
-      obstacleDetected: state.obstacleDetected
-    });
+    refreshLedTelematicsBanner();
     syncDescaleStepFromTelemetry(prevState, stateCode, waterTankEmpty, descalingNeeded);
 
     const telematicsFields = [
@@ -3300,11 +3291,16 @@ function isEmptyingLockoutActive() {
   return state.emptyingLockoutUntil > Date.now();
 }
 
+function emptyingLockoutAnnouncement(remainingMs) {
+  const mins = Math.ceil(remainingMs / 60000);
+  return `Machine blocked for ${mins} ${mins === 1 ? 'minute' : 'minutes'} after emptying. Brewing unavailable until the timer ends.`;
+}
+
 function startEmptyingLockout() {
   state.emptyingLockoutUntil = Date.now() + EMPTYING_LOCKOUT_MS;
   try { localStorage.setItem(EMPTYING_LOCKOUT_STORAGE_KEY, String(state.emptyingLockoutUntil)); } catch (_) {}
   log('[Lockout] Emptying complete: machine blocked for 10 min', 'warn');
-  el.emptyingLockoutAnnounce.textContent = 'Machine blocked for 10 minutes after emptying. Brewing unavailable until the timer ends.';
+  el.emptyingLockoutAnnounce.textContent = emptyingLockoutAnnouncement(EMPTYING_LOCKOUT_MS);
   startEmptyingLockoutTicker();
 }
 
@@ -3319,7 +3315,7 @@ function loadEmptyingLockout() {
     return;
   }
   state.emptyingLockoutUntil = until;
-  el.emptyingLockoutAnnounce.textContent = 'Machine blocked for 10 minutes after emptying. Brewing unavailable until the timer ends.';
+  el.emptyingLockoutAnnounce.textContent = emptyingLockoutAnnouncement(remainingMs);
   startEmptyingLockoutTicker();
 }
 
