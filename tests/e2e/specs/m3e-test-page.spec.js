@@ -145,3 +145,19 @@ test('last bottom sheet item clears a browser toolbar over the bottom of the vie
   const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
   expect(hit).not.toBe('fake-toolbar');
 });
+
+test('document and bottom sheet are no wider than the viewport at 412px and 360px', async ({ page }) => {
+  for (const width of [412, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(PAGE);
+    await expectAllDefined(page);
+    await page.locator('m3e-bottom-sheet-trigger').click();
+    await expect(page.locator('m3e-bottom-sheet').first()).toHaveJSProperty('open', true);
+    const widths = await page.evaluate(() => {
+      const sheet = document.getElementById('sheet').getBoundingClientRect();
+      return { doc: document.documentElement.scrollWidth, view: document.documentElement.clientWidth, sheetRight: sheet.right };
+    });
+    expect(widths.doc, `document scrollWidth at ${width}px`).toBeLessThanOrEqual(width);
+    expect(widths.sheetRight, `sheet right edge at ${width}px`).toBeLessThanOrEqual(width);
+  }
+});
