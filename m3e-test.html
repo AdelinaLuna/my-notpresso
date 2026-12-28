@@ -109,18 +109,24 @@
     const thumb = document.querySelector('m3e-slider-thumb');
     const readPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } };
     const savePrefs = (patch) => localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), ...patch }));
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    let choice = 'auto';
     const applyScheme = (scheme) => {
-      theme.setAttribute('scheme', scheme);
+      choice = scheme;
+      // m3e-theme keeps the old colours when set back to "auto", so resolve it here.
+      theme.setAttribute('scheme', scheme === 'auto' ? (systemDark.matches ? 'dark' : 'light') : scheme);
       document.querySelectorAll('[data-scheme]').forEach((b) => b.toggleAttribute('selected', b.dataset.scheme === scheme));
     };
 
     const prefs = readPrefs();
-    if (prefs.scheme) applyScheme(prefs.scheme);
+    applyScheme(prefs.scheme || 'auto');
+    systemDark.addEventListener('change', () => applyScheme(choice));
     if (prefs.volume !== undefined) thumb.setAttribute('value', prefs.volume);
 
     document.querySelectorAll('[data-scheme]').forEach((button) => {
       button.addEventListener('click', () => {
         applyScheme(button.dataset.scheme);
+        setTimeout(() => applyScheme(choice)); // the toggle button flips its own "selected" after this handler
         savePrefs({ scheme: button.dataset.scheme });
       });
     });

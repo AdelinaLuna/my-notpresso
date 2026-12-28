@@ -28,12 +28,13 @@ test('every @m3e/web component renders with no console errors', async ({ page })
 });
 
 test('theme seeds from #C88D4B and switches auto, light and dark', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(PAGE);
   const theme = page.locator('m3e-theme').first();
   await expect(theme).toHaveAttribute('color', '#C88D4B');
-  await expect(theme).toHaveAttribute('scheme', 'auto');
-  for (const scheme of ['light', 'dark', 'auto']) {
-    await page.locator(`[data-scheme="${scheme}"]`).click();
+  await expect(theme).toHaveAttribute('scheme', 'dark'); // Auto resolves to the system scheme
+  for (const [button, scheme] of [['light', 'light'], ['dark', 'dark'], ['light', 'light'], ['auto', 'dark']]) {
+    await page.locator(`[data-scheme="${button}"]`).click();
     await expect(theme).toHaveAttribute('scheme', scheme);
   }
 });
@@ -165,4 +166,23 @@ test('document and bottom sheet are no wider than the viewport at 412px and 360p
     expect(widths.doc, `document scrollWidth at ${width}px`).toBeLessThanOrEqual(width);
     expect(widths.sheetRight, `sheet right edge at ${width}px`).toBeLessThanOrEqual(width);
   }
+});
+
+test('switching back to Auto follows the system again and the choice stays selected', async ({ page }) => {
+  const background = () => page.locator('#theme').evaluate((el) => getComputedStyle(el).backgroundColor);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/m3e-test.html');
+  await page.waitForFunction(() => customElements.get('m3e-theme'));
+  await expect.poll(background).toBe('rgb(18, 13, 8)');
+
+  await page.click('[data-scheme=light]');
+  await expect.poll(background).toBe('rgb(255, 248, 244)');
+  await expect(page.locator('[data-scheme=light]')).toHaveAttribute('selected', '');
+
+  await page.click('[data-scheme=auto]');
+  await expect.poll(background).toBe('rgb(18, 13, 8)');
+  await expect(page.locator('[data-scheme=auto]')).toHaveAttribute('selected', '');
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(background).toBe('rgb(255, 248, 244)');
 });
