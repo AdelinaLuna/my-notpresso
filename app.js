@@ -8,7 +8,7 @@
 
 import {
   BLE_UUIDS, SYSTEM_RINSE_STEPS, PRESET_DRINK_DEFAULTS, generateValidNespressoKeyHex,
-  bytesToHex, parseCupVolumeMl, buildSetRecipePayload, buildProgrammedBrewPayload
+  bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
 import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
@@ -16,6 +16,7 @@ import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP } from './src/core/session.js';
+import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -535,10 +536,8 @@ function handleRawCharacteristicBytes(uuid, bytes) {
 
   } else if (value.type === 'cup-volume') {
     const vol = value.volMl;
-    if (!isWritingDial && vol >= 10 && vol <= 500) {
-      const targetIdx = state.lastCupTargetIdx !== null && state.lastCupTargetIdx !== undefined
-        ? state.lastCupTargetIdx
-        : parseInt(el.selectCupTarget.value, 10);
+    const targetIdx = dialIo.valueSlot(vol, parseInt(el.selectCupTarget.value, 10));
+    if (targetIdx !== null) {
       applyMachineCupTargetVolume(targetIdx, vol);
       el.inputCupVolume.value = vol;
       el.valCupTargetMl.textContent = `${vol} ml`;
@@ -1106,52 +1105,24 @@ async function stopSystemRinseWorkflow() {
   updateSystemRinseUI('Stopped', 'System rinse cancelled by user.', false);
 }
 
-async function readOptionalCupTargetDebug(label) {
-  const ch = state.characteristics.get(BLE_UUIDS.CHAR_CUP_TARGET);
-  if (!ch || !(ch.properties && ch.properties.read)) return;
-  try {
-    const b = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET);
-    log(`[DEBUG-cup] ${label} 06aa3a14=${bytesToHex(b)}`, 'rx');
-  } catch (e) {
-    log(`[DEBUG-cup] ${label} 06aa3a14 read failed: ${e.message}`, 'warn');
-  }
-}
-
-function getWriteMode(uuid) {
-  const ch = state.characteristics.get(uuid);
-  return ch && ch.writeValueWithResponse ? 'withResponse' : 'writeValue';
-}
-
-
-let isDialBusy = false;
-let isWritingDial = false;
+const dialIo = createDialIo({
+  state,
+  log: (message, type) => log(message, type),
+  sleep: (ms) => sleep(ms),
+  read: (uuid) => readBleCharacteristic(uuid),
+  write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
+  onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes)
+});
 
 async function readDialCupSize() {
   if (!state.isConnected) {
     showToast('Please connect to the machine first!');
     return;
   }
-  if (isDialBusy) return;
-  isDialBusy = true;
-  isWritingDial = true;
-  const targetIdx = parseInt(el.selectCupTarget.value, 10);
-  state.lastCupTargetIdx = targetIdx;
-  const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
   try {
-    const t0 = Date.now();
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-    log(`Selecting CupTarget ${targetIdx} on 06aa3a14: ${bytesToHex(targetPayload)} (${Date.now() - t0}ms, ${getWriteMode(BLE_UUIDS.CHAR_CUP_TARGET)})`, 'tx');
-    await readOptionalCupTargetDebug('Read after 3a14');
-    await sleep(200);
-    const t1 = Date.now();
-    const volBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
-    log(`[DEBUG-cup] Read 06aa3a24 took ${Date.now() - t1}ms`, 'info');
-    if (volBytes) handleRawCharacteristicBytes(BLE_UUIDS.CHAR_CUP_VOLUME, volBytes);
+    await dialIo.readSlot(parseInt(el.selectCupTarget.value, 10));
   } catch (err) {
-    log(`Cup size read error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
-  } finally {
-    isDialBusy = false;
   }
 }
 
@@ -1160,62 +1131,14 @@ async function writeDialCupSize() {
     showToast('Please connect to the machine first!');
     return;
   }
-  if (isDialBusy) return;
-  isDialBusy = true;
-  isWritingDial = true;
   const targetIdx = parseInt(el.selectCupTarget.value, 10);
-  state.lastCupTargetIdx = targetIdx;
-  const volMl = parseInt(el.inputCupVolume.value, 10);
-  const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
-  const volPayload = new Uint8Array([(volMl >> 8) & 0xFF, volMl & 0xFF, 0xFF, 0xFF]);
-
-  const probeReadback = async (tag, reselect = false) => {
-    try {
-      if (reselect) {
-        await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-        await sleep(150);
-      }
-      await readOptionalCupTargetDebug(tag);
-      const b = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
-      const v = parseCupVolumeMl(b);
-      log(`[DEBUG-cup] ${tag}: Dial ${targetIdx} -> ${v !== null ? `${v} ml` : 'empty'} (${bytesToHex(b)}) vs req=${volMl} ml (${v === volMl ? 'MATCH' : 'MISMATCH'})`, v === volMl ? 'rx' : 'warn');
-      return v;
-    } catch (probeErr) {
-      log(`[DEBUG-cup] ${tag} readback failed: ${probeErr.message}`, 'warn');
-      return null;
-    }
-  };
-
   try {
-    const t0 = Date.now();
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-    log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)} (${Date.now() - t0}ms, ${getWriteMode(BLE_UUIDS.CHAR_CUP_TARGET)})`, 'tx');
-    await readOptionalCupTargetDebug('after 3a14 TX');
-    await sleep(200);
-
-    const t1 = Date.now();
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME, volPayload);
-    log(`[06aa3a24] Program Dial ${targetIdx} -> ${volMl} ml: ${bytesToHex(volPayload)} (${Date.now() - t1}ms, ${getWriteMode(BLE_UUIDS.CHAR_CUP_VOLUME)})`, 'tx');
-
-    await sleep(250);
-    const volImmediate = await probeReadback('Readback +250ms');
-    await sleep(1000);
-    const volSettled = await probeReadback('Re-select+Readback +1.4s', true);
-    const verifiedVol = volSettled !== null ? volSettled : volImmediate;
-    const finalVol = (verifiedVol !== null && verifiedVol >= 10 && verifiedVol <= 500) ? verifiedVol : volMl;
-
-    applyMachineCupTargetVolume(targetIdx, finalVol);
-    if (verifiedVol !== null && verifiedVol !== volMl) {
-      showToast(`Dial ${targetIdx} mismatch: sent ${volMl} ml, machine read ${verifiedVol} ml!`);
-    } else {
-      showToast(`Saved ${finalVol} ml to rotary dial!`);
-    }
+    const saved = await dialIo.writeSlot(targetIdx, parseInt(el.inputCupVolume.value, 10));
+    if (!saved) return;
+    applyMachineCupTargetVolume(targetIdx, saved.finalVol);
+    showToast(saved.message);
   } catch (err) {
-    log(`Cup size write error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
-  } finally {
-    isWritingDial = false;
-    isDialBusy = false;
   }
 }
 
@@ -2190,92 +2113,49 @@ function restoreCuratedFavorites() {
   }
 }
 
-// Machine Dial Quick Profiles (values in src/core/session.js)
-
-function dialMatchesProfile(dialMap, profileMap) {
-  if (!dialMap || !profileMap) return false;
-  for (let i = 0; i <= 5; i += 1) {
-    if (dialMap[i] !== profileMap[i]) return false;
-  }
-  return true;
-}
+// Machine Dial Quick Profiles (values in src/core/session.js, rules in src/core/dial.js)
 
 function syncDialProfileChipUI(overrideVal = null) {
-  const dial = state.machineDialVolumes;
   const selectedIdx = el.selectCupTarget ? parseInt(el.selectCupTarget.value, 10) : 1;
   const slotIdx = Number.isInteger(selectedIdx) ? selectedIdx : 1;
   const factoryVal = DIAL_PROFILE_FACTORY[slotIdx];
   const appVal = DIAL_PROFILE_APP[slotIdx];
   if (el.btnProfileFactoryDefaults && typeof factoryVal === 'number') {
     el.btnProfileFactoryDefaults.textContent = `🏭 Factory Default: ${factoryVal} ml`;
-    const isMatch = overrideVal !== null
-      ? overrideVal === factoryVal
-      : (state.isConnected ? Boolean(dial && dial[slotIdx] === factoryVal) : dialMatchesProfile(dial, DIAL_PROFILE_FACTORY));
-    el.btnProfileFactoryDefaults.classList.toggle('active-chip', isMatch);
+    el.btnProfileFactoryDefaults.classList.toggle('active-chip', dialProfileActive(state, DIAL_PROFILE_FACTORY, slotIdx, overrideVal));
   }
   if (el.btnProfileAppCalibration && typeof appVal === 'number') {
     el.btnProfileAppCalibration.textContent = `📱 App Calibration: ${appVal} ml`;
-    const isMatch = overrideVal !== null
-      ? overrideVal === appVal
-      : (state.isConnected ? Boolean(dial && dial[slotIdx] === appVal) : dialMatchesProfile(dial, DIAL_PROFILE_APP));
-    el.btnProfileAppCalibration.classList.toggle('active-chip', isMatch);
+    el.btnProfileAppCalibration.classList.toggle('active-chip', dialProfileActive(state, DIAL_PROFILE_APP, slotIdx, overrideVal));
   }
 }
 
-function applyDialProfile(profileMap, activeBtn, toastText, persist = true) {
-  if (state.isConnected && el.selectCupTarget && el.inputCupVolume && el.valCupTargetMl) {
-    // While connected, preview only the active slot's slider without overwriting other machine-read slots
-    const selectedIdx = parseInt(el.selectCupTarget.value, 10);
-    const opt = el.selectCupTarget.options[el.selectCupTarget.selectedIndex];
-    const min = opt ? parseInt(opt.dataset.min, 10) : 15;
-    const max = opt ? parseInt(opt.dataset.max, 10) : 300;
-    const targetVol = typeof profileMap[selectedIdx] === 'number' ? Math.max(min, Math.min(max, profileMap[selectedIdx])) : min;
-    el.inputCupVolume.value = targetVol;
-    el.valCupTargetMl.textContent = `${targetVol} ml`;
-    syncDialProfileChipUI(targetVol);
-    if (toastText) {
-      log(`[DEBUG-cup] Quick profile UI-only (${toastText}); press "Save to Dial" to write BLE.`, 'info');
-      showToast(`Slider set to ${targetVol} ml for Dial ${selectedIdx} — press "Save to Dial"`);
-    }
-    return;
-  }
-
-  for (let i = 0; i <= 5; i += 1) {
-    if (typeof profileMap[i] === 'number') {
-      applyMachineCupTargetVolume(i, profileMap[i], false);
-    }
-  }
-  if (persist && state.machineDialVolumes) {
-    writeMachineDialVolumes(localStorage, state.machineDialVolumes);
-  }
-  if (activeBtn) {
-    [el.btnProfileFactoryDefaults, el.btnProfileAppCalibration].filter(Boolean).forEach((btn) => {
-      btn.classList.toggle('active-chip', btn === activeBtn);
-    });
+function applyDialProfileUI(profile, toastText, persist = true) {
+  const { preview, message } = applyDialProfile({
+    state,
+    profile,
+    slotIdx: parseInt(el.selectCupTarget.value, 10),
+    apply: (i, vol) => applyMachineCupTargetVolume(i, vol, false),
+    storage: persist ? localStorage : null,
+    log,
+    text: toastText
+  });
+  if (preview !== null) {
+    el.inputCupVolume.value = preview;
+    el.valCupTargetMl.textContent = `${preview} ml`;
+    syncDialProfileChipUI(preview);
   } else {
-    syncDialProfileChipUI();
+    updateCupRangeHint();
   }
-  updateCupRangeHint();
-  if (toastText) {
-    log(`[DEBUG-cup] Quick profile UI-only (${toastText}); press "Save to Dial" to write BLE.`, 'info');
-    showToast(toastText);
-  }
+  if (message) showToast(message);
 }
 
 function applyFactoryDefaultsProfile() {
-  applyDialProfile(
-    DIAL_PROFILE_FACTORY,
-    el.btnProfileFactoryDefaults,
-    'Profile: Factory Defaults (25 / 40 / 110 / 25 / 125 / 200)'
-  );
+  applyDialProfileUI(DIAL_PROFILE_FACTORY, DIAL_PROFILE_TEXT.factory);
 }
 
 function applyAppCalibrationProfile() {
-  applyDialProfile(
-    DIAL_PROFILE_APP,
-    el.btnProfileAppCalibration,
-    'Profile: App Calibration (25 / 40 / 80 / 40 / 140 / 230)'
-  );
+  applyDialProfileUI(DIAL_PROFILE_APP, DIAL_PROFILE_TEXT.app);
 }
 
 // 14b. Live LED Telematics Decoder & Interactive Descaling Guide
@@ -3426,7 +3306,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initLogoHoldRefresh();
   const hasSavedDial = loadMachineDialVolumes();
   if (!hasSavedDial) {
-    applyDialProfile(DIAL_PROFILE_APP, el.btnProfileAppCalibration, '', false);
+    applyDialProfileUI(DIAL_PROFILE_APP, '', false);
   }
   initListeners();
   state.savedRecipes = loadSavedRecipes(localStorage);
