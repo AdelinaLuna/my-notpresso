@@ -80,6 +80,8 @@ test('great americano pauses at 0x24 0x12 and resumes after a slider open-close 
   await ui.expectBrewSheet('Open & Close Slider for Stage 2');
   await ui.expectToast('Open & close slider to start Stage 2!');
   await machine.pushSlider(true);
+  await ui.expectWaitingForSliderClose();
+  expect(await machine.writes()).toHaveLength(4); // no new stage-2 bytes while the slider is open
   await machine.pushSlider(false);
 
   const stage2 = [cmd('01 10 08 00 00 01 00 28 00 00 00'), cmd('03 05 07 04 00 00 00 00 02 07')];

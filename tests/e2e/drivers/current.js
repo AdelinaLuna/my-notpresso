@@ -53,6 +53,9 @@ export function currentUi(page, machine) {
     async expectSoakVisible() {
       await expect(byId('soakControlBox')).toBeVisible();
     },
+    async expectWaitingForSliderClose() {
+      await expect(byId('brewModalSub')).toHaveText(/^Slider open/);
+    },
     async resumeAfterSoak() {
       await byId('btnResumeAfterSoak').click();
     },
