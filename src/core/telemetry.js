@@ -189,6 +189,19 @@ export function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmp
   };
 }
 
+/** The LED banner for the current state; logs it when its title changes. */
+export function ledTelematics(state, log) {
+  const info = describeLedTelematics({ ...state, stateCode: state.machineState, lockoutActive: state.emptyingLockoutUntil > Date.now() });
+  if (state.lastTelematicsTitle !== info.title) {
+    state.lastTelematicsTitle = info.title;
+    log(`[Telematics] ${info.title} (${info.level}): ${info.desc}`, info.level === 'err' ? 'err' : (info.level === 'warn' ? 'warn' : 'info'));
+  }
+  return info;
+}
+
+/** What the LED banner says after a refused command, until the next telemetry. */
+export const rejectionBanner = (reason) => ({ level: 'err', blink: true, title: 'Brew Command Rejected by Machine', desc: reason });
+
 /**
  * Applies one characteristic value to `state`, logs it, and returns what happened (null if unusable).
  * CUP_VOLUME is only reported: whether to apply it depends on the caller's dial-write sequence.

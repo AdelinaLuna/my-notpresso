@@ -11,10 +11,12 @@ import {
   bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
-import { state, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout, moveRecipe } from './src/core/store.js';
+import { state, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, moveRecipe } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
-import { decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
+import { decodeValue, parseCommandResponse, ledTelematics, rejectionBanner } from './src/core/telemetry.js';
+import { createMachineIo, clampCapsules, stockDisplay, thresholdDisplay, pairingLabel, scheduleBadge } from './src/core/machine.js';
+import { createEmptyingLockout } from './src/core/lockout.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP, INVALID_AUTH_KEY_MESSAGE } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
 import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale } from './src/core/descale.js';
@@ -359,13 +361,18 @@ function renderSystemRinse() {
   if (el.btnStopSystemRinse) el.btnStopSystemRinse.disabled = !running;
 }
 
+function renderLedBanner(info) {
+  el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn', 'led-state-err');
+  if (info.level === 'warn') el.ledTelematicsBanner.classList.add('led-state-warn');
+  if (info.level === 'err') el.ledTelematicsBanner.classList.add('led-state-err');
+  el.ledBannerDot.className = `led-dot led-${info.level}${info.blink ? ' led-blink' : ''}`;
+  el.ledBannerTitle.textContent = info.title;
+  el.ledBannerDesc.textContent = info.desc;
+}
+
 function showRejectionBanner(reason) {
   if (!el.ledTelematicsBanner) return;
-  el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn');
-  el.ledTelematicsBanner.classList.add('led-state-err');
-  el.ledBannerDot.className = 'led-dot led-err led-blink';
-  el.ledBannerTitle.textContent = 'Brew Command Rejected by Machine';
-  el.ledBannerDesc.textContent = reason;
+  renderLedBanner(rejectionBanner(reason));
 }
 
 function writeBleCharacteristic(uuid, uint8Bytes) { return ble.write(uuid, uint8Bytes); }
@@ -394,43 +401,21 @@ function readInitialTelemetry() {
 function updateCapsuleStockDisplay(stockVal, syncInput = false) {
   state.capsuleStock = stockVal;
   const isDisabled = stockVal === null;
-  const thresh = state.capsuleStockThreshold;
-  const isLow = !isDisabled && stockVal > 0 && ((thresh !== null && stockVal <= thresh) || state.capsuleStockLow);
+  const view = stockDisplay(state);
+  const statusClass = view.level ? `stock-${view.level}` : '';
 
-  if (el.valStockCounter) {
-    if (isDisabled) {
-      el.valStockCounter.textContent = 'Disabled';
-    } else {
-      el.valStockCounter.textContent = stockVal === 0 ? '0 caps (LED ON)' : `${stockVal} caps`;
-    }
-  }
+  if (el.valStockCounter) el.valStockCounter.textContent = view.counter;
 
   if (el.stockPanel) {
     el.stockPanel.classList.toggle('is-disabled', isDisabled);
   }
 
-  let statusClass = '';
-  let statusText = 'Tracking Off';
-  if (!isDisabled) {
-    if (stockVal === 0) {
-      statusClass = 'stock-empty';
-      statusText = '0 left • LED ON';
-    } else if (isLow) {
-      statusClass = 'stock-low';
-      statusText = `${stockVal} left • Low Alert`;
-    } else {
-      statusClass = 'stock-ok';
-      statusText = `${stockVal} left`;
-    }
-  }
   if (el.badgeStockStatus) {
-    el.badgeStockStatus.textContent = statusText;
+    el.badgeStockStatus.textContent = view.badge;
     el.badgeStockStatus.className = `stock-badge${statusClass ? ` ${statusClass}` : ''}`;
   }
   if (el.stockGaugeFill) {
-    const scaleMax = Math.max(100, (thresh || 0) * 4, isDisabled ? 0 : stockVal);
-    const pct = isDisabled || stockVal === 0 ? 0 : Math.max(4, Math.min(100, Math.round((stockVal / scaleMax) * 100)));
-    el.stockGaugeFill.style.width = `${pct}%`;
+    el.stockGaugeFill.style.width = `${view.pct}%`;
     el.stockGaugeFill.className = `stock-gauge-fill${statusClass ? ` ${statusClass}` : ''}`;
   }
 
@@ -440,19 +425,16 @@ function updateCapsuleStockDisplay(stockVal, syncInput = false) {
   }
 
   if (el.chipPairingState && state.pairingKeyStateByte === 2) {
-    el.chipPairingState.textContent = !isDisabled && stockVal < 1023 ? `Auth OK • ${stockVal}` : 'Auth OK (2)';
+    el.chipPairingState.textContent = pairingLabel(2, stockVal);
   }
 }
 
 
 function updateStockThresholdDisplay(threshVal, syncInput = false) {
   state.capsuleStockThreshold = threshVal;
-  if (el.valStockThreshold) {
-    el.valStockThreshold.textContent = threshVal === null ? 'Off' : `${threshVal} caps`;
-  }
-  if (el.badgeThresholdStatus) {
-    el.badgeThresholdStatus.textContent = threshVal === null ? 'Alert Off' : `Alert ≤ ${threshVal}`;
-  }
+  const view = thresholdDisplay(threshVal);
+  if (el.valStockThreshold) el.valStockThreshold.textContent = view.value;
+  if (el.badgeThresholdStatus) el.badgeThresholdStatus.textContent = view.badge;
   const inputNotFocused = typeof document === 'undefined' || document.activeElement !== el.inputStockThreshold;
   if ((syncInput || inputNotFocused) && el.inputStockThreshold) {
     el.inputStockThreshold.value = threshVal === null ? '' : String(threshVal);
@@ -522,23 +504,17 @@ function handleRawCharacteristicBytes(uuid, bytes) {
 
   if (value.type === 'status') {
     const { prevState, stateCode, pairingState, schedActive, waterTankEmpty, descalingNeeded } = value;
-    if (value.emptyingFinished) startEmptyingLockout();
+    if (value.emptyingFinished) lockout.start();
 
     if (schedActive !== null) {
       updateCapsuleStockDisplay(state.capsuleStock, false);
-      if (!schedActive) {
-        el.badgeScheduleStatus.textContent = 'Idle';
-      } else if (!el.badgeScheduleStatus.textContent.startsWith('In ')) {
-        el.badgeScheduleStatus.textContent = 'Timer Active';
-      }
+      el.badgeScheduleStatus.textContent = scheduleBadge(el.badgeScheduleStatus.textContent, value);
     }
     if (value.hasSlider) el.chipSliderState.textContent = state.sliderOpen ? 'Open' : 'Closed';
 
     el.valDescaleStatus.textContent = descalingNeeded ? 'Descale Needed!' : 'OK';
     el.chipMachineState.textContent = value.label;
-    el.chipPairingState.textContent = pairingState === 2
-      ? (state.capsuleStock !== null && state.capsuleStock < 1023 ? `Auth OK • ${state.capsuleStock}` : 'Auth OK (2)')
-      : `Unpaired (${pairingState})`;
+    el.chipPairingState.textContent = pairingLabel(pairingState, state.capsuleStock);
 
     refreshLedTelematicsBanner();
     syncDescaleStepFromTelemetry(prevState, stateCode, waterTankEmpty, descalingNeeded);
@@ -554,15 +530,11 @@ function handleRawCharacteristicBytes(uuid, bytes) {
     brew.slider(isOpen);
 
   } else if (value.type === 'auth-type') {
-    el.chipPairingState.textContent = value.code === 2 ? 'Auth OK (2)' : `Unpaired (${value.code})`;
+    el.chipPairingState.textContent = pairingLabel(value.code);
 
   } else if (value.type === 'schedule') {
-    if (value.minutes !== null) {
-      el.badgeScheduleStatus.textContent = `In ${value.minutes}m (0x0${value.typeCode})`;
-      showToast(`Scheduled brew active: ${value.minutes} min remaining`);
-    } else {
-      el.badgeScheduleStatus.textContent = 'No Timer';
-    }
+    el.badgeScheduleStatus.textContent = scheduleBadge(el.badgeScheduleStatus.textContent, value);
+    if (value.minutes !== null) showToast(`Scheduled brew active: ${value.minutes} min remaining`);
 
   } else if (value.type === 'user-settings') {
     if ([540, 1800, 7200, 28800].includes(value.standbySec)) {
@@ -657,45 +629,23 @@ function executeSavedRecipe(idx) { return brew.saved(idx); }
 function executePresetDrink(drinkKey, useTweaks) { return brew.drink(drinkKey, useTweaks); }
 
 // 11. Hardware Scheduled Brew, Rotary Dial Cup Sizes & User Settings (06aa3a44)
+// Schedule, settings, stock and fault-history I/O lives in src/core/machine.js.
+const machineIo = createMachineIo({
+  state,
+  log: (message, type) => log(message, type),
+  sleep: (ms) => sleep(ms),
+  read: (uuid) => readBleCharacteristic(uuid),
+  write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
+  toast: (message) => showToast(message),
+  onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes)
+});
+
 async function scheduleHardwareBrew() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const drinkCode = parseInt(el.selectScheduleDrink.value, 10);
-  const delaySec = parseInt(el.selectScheduleDelay.value, 10);
-
-  try {
-    if (drinkCode === 7) {
-      const recipePayload = buildSetRecipePayload(state.customCoffeeMl, state.customWaterMl, state.customSequence);
-      log(`Loading custom recipe before scheduling: ${bytesToHex(recipePayload)}`, 'tx');
-      await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, recipePayload);
-      await sleep(250);
-    }
-
-    const schedPayload = buildProgrammedBrewPayload(drinkCode, state.selectedTemp, delaySec);
-    log(`Scheduling hardware brew in ${delaySec}s (03 05 07 04): ${bytesToHex(schedPayload)}`, 'tx');
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, schedPayload);
-    el.badgeScheduleStatus.textContent = `In ${Math.round(delaySec / 60)}m`;
-    showToast(`Scheduled brew on machine in ${Math.round(delaySec / 60)} min!`);
-  } catch (err) {
-    log(`Schedule error: ${err.message}`, 'err');
-    showToast(`Schedule error: ${err.message}`);
-  }
+  const badge = await machineIo.schedule(parseInt(el.selectScheduleDrink.value, 10), parseInt(el.selectScheduleDelay.value, 10));
+  if (badge) el.badgeScheduleStatus.textContent = badge;
 }
 
-async function readScheduledBrew() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  try {
-    const bytes = await readBleCharacteristic(BLE_UUIDS.CHAR_SCHEDULE);
-    if (bytes) handleRawCharacteristicBytes(BLE_UUIDS.CHAR_SCHEDULE, bytes);
-  } catch (err) {
-    log(`Read schedule error: ${err.message}`, 'err');
-  }
-}
+function readScheduledBrew() { return machineIo.readSchedule(); }
 
 const dialIo = createDialIo({
   state,
@@ -734,175 +684,30 @@ async function writeDialCupSize() {
   }
 }
 
-async function readUserSettings() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  try {
-    const bytes = await readBleCharacteristic(BLE_UUIDS.CHAR_USER_SETTINGS);
-    if (bytes) handleRawCharacteristicBytes(BLE_UUIDS.CHAR_USER_SETTINGS, bytes);
-    showToast('Read Standby & Water Hardness from machine');
-  } catch (err) {
-    log(`Read 06aa3a44 error: ${err.message}`, 'err');
-  }
-}
-
-async function writeStandbyDelay() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const sec = parseInt(el.selectStandbyDelay.value, 10);
-  // GeneralUserOperations.select: [secHi, secLo, 0xFF] (0xFF leaves water hardness unchanged)
-  const payload = new Uint8Array([(sec >> 8) & 0xFF, sec & 0xFF, 0xFF]);
-  log(`Writing Standby Delay (${sec}s) to 06aa3a44: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_USER_SETTINGS, payload);
-    showToast(`Auto-off timer set to ${Math.round(sec / 60)} min!`);
-  } catch (err) {
-    log(`Write standby error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
-
-async function writeWaterHardness() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const level = parseInt(el.selectWaterHardness.value, 10);
-  // GeneralUserOperations.writeLevel: [0xFF, 0xFF, level] (0xFFFF leaves standby delay unchanged)
-  const payload = new Uint8Array([0xFF, 0xFF, level & 0xFF]);
-  log(`Writing Water Hardness (Level ${level}) to 06aa3a44: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_USER_SETTINGS, payload);
-    showToast(`Water hardness set to Level ${level}!`);
-  } catch (err) {
-    log(`Write water hardness error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
-
-async function readCapsuleStock() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  try {
-    const bytes = await readBleCharacteristic(BLE_UUIDS.CHAR_STOCK);
-    if (bytes) {
-      handleRawCharacteristicBytes(BLE_UUIDS.CHAR_STOCK, bytes);
-      showToast(state.capsuleStock === null
-        ? 'Capsule stock tracking is disabled (0xFFFF)'
-        : `Capsule stock: ${state.capsuleStock} capsules`);
-    }
-  } catch (err) {
-    log(`Read 06aa3a15 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
+function readUserSettings() { return machineIo.readUserSettings(); }
+function writeStandbyDelay() { return machineIo.writeStandby(parseInt(el.selectStandbyDelay.value, 10)); }
+function writeWaterHardness() { return machineIo.writeHardness(parseInt(el.selectWaterHardness.value, 10)); }
+function readCapsuleStock() { return machineIo.readStock(); }
 
 async function writeCapsuleStock() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const parsed = parseInt(el.inputStockCount ? el.inputStockCount.value : '0', 10);
-  const count = Math.max(0, Math.min(1000, Number.isNaN(parsed) ? 0 : parsed));
+  if (!machineIo.connected()) return;
+  const count = clampCapsules(el.inputStockCount ? el.inputStockCount.value : '0', 0);
   if (el.inputStockCount) el.inputStockCount.value = count;
-  const payload = new Uint8Array([(count >> 8) & 0xFF, count & 0xFF]);
-  log(`Writing Capsule Stock (${count}) to 06aa3a15: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_STOCK, payload);
-    updateCapsuleStockDisplay(count, false);
-    showToast(count === 0
-      ? 'Capsule stock set to 0 (Nespresso LED ON)!'
-      : `Capsule stock set to ${count}!`);
-  } catch (err) {
-    log(`Write 06aa3a15 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
+  if (await machineIo.writeStock(count)) updateCapsuleStockDisplay(count, false);
 }
 
 async function disableCapsuleStock() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const payload = new Uint8Array([0xFF, 0xFF]);
-  log(`Disabling Capsule Stock (0xFFFF) on 06aa3a15: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_STOCK, payload);
-    updateCapsuleStockDisplay(null, true);
-    showToast('Capsule stock tracking disabled');
-  } catch (err) {
-    log(`Disable 06aa3a15 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
+  if (await machineIo.disableStock()) updateCapsuleStockDisplay(null, true);
 }
 
-async function readStockThreshold() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  try {
-    const bytes = await readBleCharacteristic(BLE_UUIDS.CHAR_STOCK_THRESHOLD);
-    if (bytes) {
-      handleRawCharacteristicBytes(BLE_UUIDS.CHAR_STOCK_THRESHOLD, bytes);
-      showToast(state.capsuleStockThreshold === null
-        ? 'Low-stock alert is disabled'
-        : `Low-stock threshold: ${state.capsuleStockThreshold} capsules`);
-    }
-  } catch (err) {
-    log(`Read 06aa3a25 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
+function readStockThreshold() { return machineIo.readThreshold(); }
 
 async function writeStockThreshold() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const parsed = parseInt(el.inputStockThreshold ? el.inputStockThreshold.value : '10', 10);
-  const thresh = Math.max(0, Math.min(1000, Number.isNaN(parsed) ? 10 : parsed));
-  const payload = new Uint8Array([(thresh >> 8) & 0xFF, thresh & 0xFF]);
-  log(`Writing Low-Stock Threshold (${thresh}) to 06aa3a25: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_STOCK_THRESHOLD, payload);
-    updateStockThresholdDisplay(thresh, true);
-    showToast(`Low-stock warning threshold set to ${thresh}!`);
-  } catch (err) {
-    log(`Write 06aa3a25 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
+  const threshold = clampCapsules(el.inputStockThreshold ? el.inputStockThreshold.value : '10', 10);
+  if (await machineIo.writeThreshold(threshold)) updateStockThresholdDisplay(threshold, true);
 }
 
-async function readErrorLogSlot() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  const parsed = parseInt(el.selectErrorSlot ? el.selectErrorSlot.value : '0', 10);
-  const slot = Math.max(0, Math.min(9, Number.isNaN(parsed) ? 0 : parsed));
-  state.selectedErrorSlot = slot;
-  const selPayload = new Uint8Array([slot & 0xFF]);
-  log(`Selecting Fault History slot ${slot} on 06aa3a13: ${bytesToHex(selPayload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_ERROR_SELECT, selPayload);
-    await sleep(80);
-    const bytes = await readBleCharacteristic(BLE_UUIDS.CHAR_ERROR_INFO);
-    if (bytes) {
-      handleRawCharacteristicBytes(BLE_UUIDS.CHAR_ERROR_INFO, bytes);
-      showToast(state.lastErrorRecord ? state.lastErrorRecord.summary : `Read fault slot ${slot}`);
-    }
-  } catch (err) {
-    log(`Read fault history 06aa1930 error: ${err.message}`, 'err');
-    showToast(`Fault log error: ${err.message}`);
-  }
-}
+function readErrorLogSlot() { return machineIo.readErrorSlot(el.selectErrorSlot ? el.selectErrorSlot.value : '0'); }
 
 async function sendBleFactoryReset() {
   if (!state.isConnected) {
@@ -1555,95 +1360,26 @@ function applyAppCalibrationProfile() {
 
 // 14b. Live LED Telematics Decoder & Interactive Descaling Guide
 function refreshLedTelematicsBanner() {
-  updateLedTelematicsBanner({
-    stateCode: state.machineState,
-    descalingNeeded: state.descalingNeeded,
-    waterTankEmpty: state.waterTankEmpty,
-    capsuleContainerFull: state.capsuleContainerFull,
-    sliderOpen: state.sliderOpen,
-    capsuleStockLow: state.capsuleStockLow,
-    errorPresent: state.errorPresent,
-    obstacleDetected: state.obstacleDetected
-  });
-}
-
-function updateLedTelematicsBanner(statusObj) {
   if (!el.ledTelematicsBanner) return;
-  const info = describeLedTelematics({ ...statusObj, lockoutActive: isEmptyingLockoutActive() });
-  el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn', 'led-state-err');
-  if (info.level === 'warn') el.ledTelematicsBanner.classList.add('led-state-warn');
-  if (info.level === 'err') el.ledTelematicsBanner.classList.add('led-state-err');
-
-  el.ledBannerDot.className = `led-dot led-${info.level}${info.blink ? ' led-blink' : ''}`;
-  el.ledBannerTitle.textContent = info.title;
-  el.ledBannerDesc.textContent = info.desc;
+  const info = ledTelematics(state, log);
+  renderLedBanner(info);
   el.btnJumpToDescale.classList.toggle('hidden', !info.showDescale);
-  if (state.lastTelematicsTitle !== info.title) {
-    state.lastTelematicsTitle = info.title;
-    log(`[Telematics] ${info.title} (${info.level}): ${info.desc}`, info.level === 'err' ? 'err' : (info.level === 'warn' ? 'warn' : 'info'));
+}
+
+// Post-emptying lockout: the rules live in src/core/lockout.js.
+const lockout = createEmptyingLockout({
+  state,
+  storage: localStorage,
+  log: (message, type) => log(message, type),
+  announce: (text) => { el.emptyingLockoutAnnounce.textContent = text; },
+  onChange: (countdown) => {
+    el.emptyingLockoutBanner.classList.toggle('hidden', countdown === null);
+    if (countdown !== null) el.emptyingLockoutCountdown.textContent = countdown;
+    else if (state.isConnected) refreshLedTelematicsBanner(); // disconnect hides the LED banner; do not reveal it
   }
-}
+});
 
-// Post-emptying hardware lockout (manual p. 16): UI warning only, no BLE writes or button changes.
-const EMPTYING_LOCKOUT_MS = 10 * 60 * 1000;
-let emptyingLockoutTimer = null;
-
-function isEmptyingLockoutActive() {
-  return state.emptyingLockoutUntil > Date.now();
-}
-
-function emptyingLockoutAnnouncement(remainingMs) {
-  const mins = Math.ceil(remainingMs / 60000);
-  return `Machine blocked for ${mins} ${mins === 1 ? 'minute' : 'minutes'} after emptying. Brewing unavailable until the timer ends.`;
-}
-
-function startEmptyingLockout() {
-  state.emptyingLockoutUntil = Date.now() + EMPTYING_LOCKOUT_MS;
-  writeEmptyingLockout(localStorage, state.emptyingLockoutUntil);
-  log('[Lockout] Emptying complete: machine blocked for 10 min', 'warn');
-  el.emptyingLockoutAnnounce.textContent = emptyingLockoutAnnouncement(EMPTYING_LOCKOUT_MS);
-  startEmptyingLockoutTicker();
-}
-
-function loadEmptyingLockout() {
-  const raw = readEmptyingLockout(localStorage);
-  if (raw === null) return;
-  const until = Number(raw);
-  const remainingMs = until - Date.now();
-  if (!Number.isFinite(until) || remainingMs <= 0 || remainingMs > EMPTYING_LOCKOUT_MS) {
-    clearEmptyingLockout(localStorage);
-    return;
-  }
-  state.emptyingLockoutUntil = until;
-  el.emptyingLockoutAnnounce.textContent = emptyingLockoutAnnouncement(remainingMs);
-  startEmptyingLockoutTicker();
-}
-
-function startEmptyingLockoutTicker() {
-  if (emptyingLockoutTimer) clearInterval(emptyingLockoutTimer);
-  emptyingLockoutTimer = setInterval(tickEmptyingLockout, 1000);
-  tickEmptyingLockout();
-}
-
-function tickEmptyingLockout() {
-  const remainingMs = state.emptyingLockoutUntil - Date.now();
-  if (remainingMs > 0) {
-    const totalSec = Math.ceil(remainingMs / 1000);
-    const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
-    const ss = String(totalSec % 60).padStart(2, '0');
-    el.emptyingLockoutCountdown.textContent = `${mm}:${ss}`;
-    el.emptyingLockoutBanner.classList.remove('hidden');
-    return;
-  }
-  clearInterval(emptyingLockoutTimer);
-  emptyingLockoutTimer = null;
-  state.emptyingLockoutUntil = 0;
-  clearEmptyingLockout(localStorage);
-  el.emptyingLockoutBanner.classList.add('hidden');
-  el.emptyingLockoutAnnounce.textContent = 'Emptying lockout ended. Brewing available again.';
-  log('[Lockout] Emptying lockout ended', 'info');
-  if (state.isConnected) refreshLedTelematicsBanner(); // disconnect hides the LED banner; do not reveal it
-}
+function tickEmptyingLockout() { lockout.tick(); }
 
 function updateDescaleGuideUI() {
   if (!el.descaleSteps) return;
@@ -2444,7 +2180,7 @@ window.addEventListener('DOMContentLoaded', () => {
   updateCupRangeHint();
   syncDialProfileChipUI();
   updateDescaleGuideUI();
-  loadEmptyingLockout();
+  lockout.restore();
   registerServiceWorker();
   log(`Notpresso Expert v${APP_VERSION} initialized (AuthKey: ${getStoredAuthKey()}).`, 'info');
 });

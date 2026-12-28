@@ -2042,7 +2042,6 @@ test('Feature [#17]: countdown survives reload from localStorage and expiry clea
   assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), true);
   assert.equal(h.storage.has(LOCKOUT_KEY), false);
   assert.equal(h.getEl().ledTelematicsBanner.classList.contains('hidden'), true, 'expiry does not reveal LED banner while disconnected');
-  assert.equal(h.eval('emptyingLockoutTimer'), null);
   assert.equal(h.activeIntervals.size, 0);
 });
 

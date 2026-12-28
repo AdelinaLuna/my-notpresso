@@ -45,6 +45,8 @@ const ASSETS = [
   './src/core/brew.js',
   './src/core/version.js',
   './src/core/manual.js',
+  './src/core/machine.js',
+  './src/core/lockout.js',
   './documentation/NespressoExpertEN350G.pdf',
   './m3e-test.html',
   './vendor/m3e/all.min.js'
