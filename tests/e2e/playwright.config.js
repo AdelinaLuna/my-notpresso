@@ -2,7 +2,7 @@
 // Run: cd tests/e2e && npm ci && npx playwright install chromium && npx playwright test
 import { defineConfig } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = process.env.E2E_PORT || 4173; // set E2E_PORT to run several checkouts at once
 const VIEWPORTS = {
   phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true },
   cover: { viewport: { width: 360, height: 374 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
@@ -21,7 +21,7 @@ export default defineConfig({
   webServer: {
     command: `node support/static-server.mjs ${PORT}`,
     url: `http://127.0.0.1:${PORT}/index.html`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false, // another checkout's server would test the wrong files
   },
   // Every scenario runs against both UIs. Shell and component-page specs have no Classic counterpart.
   projects: ['classic', 'next'].flatMap((ui) => Object.entries(VIEWPORTS).map(([name, use]) => ({
