@@ -109,6 +109,36 @@ class TestExtractAuthKey(unittest.TestCase):
         with self.assertRaises(ValueError):
             eak.pairing_key_to_wire_hex("deadbeef")
 
+    def test_write_env_file_escapes_untrusted_values(self):
+        import tempfile
+
+        hostile = 'x"\nINJECTED=1 $(touch x) `id` \\ \x1b'
+        machine = {
+            "user_friendly_name": hostile,
+            "description": "Café",
+            "sku": hostile,
+            "family_range_code": hostile,
+            "mac_address": hostile,
+            "serial_number": hostile,
+            "machine_id": hostile,
+            "pairing_state": hostile,
+            "pairing_key": hostile,
+            "ble_auth_key": "8a1b2c3d4e5f6071",
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            env_path = Path(tmp_dir) / "machine.env"
+            with patch("builtins.print"):
+                eak.write_env_file(env_path, machine)
+            content = env_path.read_text(encoding="utf-8")
+
+        self.assertFalse(any(line.startswith("INJECTED=") for line in content.splitlines()))
+        for bad_char in ["$", "`", "\\", "\x1b"]:
+            self.assertNotIn(bad_char, content)
+        for line in content.splitlines():
+            if line.startswith("NESPRESSO_"):
+                self.assertEqual(line.count('"'), 2, line)
+        self.assertIn('NESPRESSO_MACHINE_DESCRIPTION="Café"', content)
+
     def _build_mock_sqlite_bytes(
         self, pairing_key: str, table: str = "MyMachines", name: str = "Expert EN350"
     ) -> bytes:

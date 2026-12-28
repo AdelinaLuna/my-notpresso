@@ -229,8 +229,14 @@ def scan_text_for_pairing_keys(raw_bytes: bytes) -> List[Tuple[str, str]]:
     return results
 
 
+def _env_safe(value: str) -> str:
+    # Values come from untrusted backups; drop chars that break a double-quoted .env value.
+    return "".join(c for c in value if c not in '"\\$`' and c.isprintable())
+
+
 def write_env_file(env_path: Path, machine: Dict[str, str]) -> None:
     ble_key = machine["ble_auth_key"]
+    machine = {k: _env_safe(v) for k, v in machine.items()}
     ble_bytes = ",".join(ble_key[i : i + 2] for i in range(0, 16, 2))
     content = (
         "# Local Nespresso Expert EN 350.G Machine Credentials\n"
