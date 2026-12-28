@@ -71,6 +71,14 @@ export function craft(page) {
       await expect(outputs).toHaveText([`${phase1Ml} ml`, `${waitSec} sec`, `${phase2Ml} ml`]);
       await expect(card(which)).toBeInViewport();
     },
+    async pressCycleSlider(which, field, key) {
+      const thumb = card(which).locator('m3e-slider-thumb').nth(['phase1Ml', 'waitSec', 'phase2Ml'].indexOf(field));
+      await thumb.focus();
+      await thumb.press(key);
+    },
+    async setCycleTemp(which, code) {
+      await segment(card(which).locator('m3e-segmented-button'), code).click();
+    },
     async setCycleWait(which, seconds) {
       await card(which).locator(`.craft-chip[data-sec="${seconds}"]`).click();
     },

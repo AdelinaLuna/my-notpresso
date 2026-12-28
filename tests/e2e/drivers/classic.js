@@ -174,6 +174,12 @@ export function classicUi(page, machine) {
       await expect(byId('valBloomWaitSec')).toHaveText(`${waitSec} sec`);
       await expect(byId('valBloomPhase2Ml')).toHaveText(`${phase2Ml} ml`);
     },
+    async pressCycleSlider(card, field, key) {
+      await byId({ phase1Ml: 'sliderBloomPhase1Ml', waitSec: 'sliderBloomWaitSec', phase2Ml: 'sliderBloomPhase2Ml' }[field]).press(key);
+    },
+    async setCycleTemp(card, code) {
+      await page.locator(`.temp-btn-bloom[data-temp="${code}"]`).click();
+    },
     async setCycleWait(card, seconds) {
       await page.locator(`.chip-btn[data-bloomwait="${seconds}"]`).click();
     },

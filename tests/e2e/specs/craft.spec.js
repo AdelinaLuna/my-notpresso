@@ -159,6 +159,18 @@ test('a cleaning cycle is saved as before, reopens from favorites and updates in
   expect(await saved(page)).toHaveLength(count);
 });
 
+test('the cycle sliders and temperature are what gets saved', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.goTab('bloom');
+  await ui.applyCycle('cleaning');
+  await ui.pressCycleSlider('cleaning', 'phase1Ml', 'ArrowRight');
+  await ui.pressCycleSlider('cleaning', 'waitSec', 'ArrowRight');
+  await ui.pressCycleSlider('cleaning', 'phase2Ml', 'ArrowLeft');
+  await ui.setCycleTemp('cleaning', 1);
+  await ui.saveCycle('cleaning', 'Nudged');
+  expect((await saved(page))[0]).toMatchObject({ phase1Ml: 41, waitSec: 65, phase2Ml: 129, temp: 1 });
+});
+
 test('the builder refuses an empty cup and a disconnected machine', async ({ page }) => {
   const { ui, machine } = await openApp(page);
   await ui.goTab('custom');
