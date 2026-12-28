@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.14.12`** — Auth Key extractor writes a safer `.env` file from backup values.
 - **`v0.14.11`** — Auth Key extractor no longer passes terminal control characters from backup files to your screen.
 - **`v0.14.10`** — Safer Auth Key extraction from Android backups and database files.
 - **`v0.14.9`** — New app icon (white cup on teal) and full credits in the README.
@@ -35,6 +36,9 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.14.12` — `2026-12-28`
+- **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Removed quotes, backslashes, `$`, backticks and non-printable characters from backup values written to `.env` (Fixes `#53`).
 
 ### `v0.14.11` — `2026-12-28`
 - **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Replaced non-printable characters in printed backup values and parsing errors; uncaught errors print one `[!] Error:` line (Fixes `#54`).
