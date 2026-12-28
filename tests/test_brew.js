@@ -1,0 +1,348 @@
+/**
+ * Brew workflow tests (#39). Loaded by test_app.js, which provides the Classic harness.
+ * These pin the writes, waits and sheet text of every workflow, so moving the logic cannot change them.
+ */
+import assert from 'node:assert/strict';
+
+export default function register(test, createAppHarness) {
+  // A connected app that records writes and timeouts in order, with failable writes.
+  function rig() {
+    const h = createAppHarness();
+    const state = h.getState();
+    const el = h.getEl();
+    state.isConnected = true;
+    const trace = [];
+    const r = {
+      h, state, el, trace, fail: false,
+      writes: () => trace.filter((t) => !t.startsWith('wait ')),
+      toast: () => el.toast.textContent,
+      open: () => !el.brewModal.classList.contains('hidden'),
+      soakShown: () => !el.soakControlBox.classList.contains('hidden'),
+      title: () => el.brewModalTitle.textContent,
+      sub: () => el.brewModalSub.textContent,
+      tick: () => Array.from(h.activeIntervals.values()).at(-1).fn(),
+      // Fires the running brew interval as if `sec` seconds had passed.
+      elapse: (sec) => {
+        state.brewStartTime = Date.now() - sec * 1000;
+        return Array.from(h.activeIntervals.values()).at(-1).fn();
+      },
+      status: (prev, next, tankEmpty = false) => h.ctx.handleWorkflowStatusUpdate(prev, next, tankEmpty),
+      click: (name) => el[name].dispatchEvent('click'),
+      settle: () => new Promise((resolve) => setImmediate(resolve))
+    };
+    h.ctx.writeBleCharacteristic = async (uuid, bytes) => {
+      if (r.fail) throw new Error('boom');
+      trace.push(h.ctx.bytesToHexNoSpaces(bytes));
+    };
+    h.ctx.setTimeout = (fn, ms) => {
+      if (ms !== 3400) trace.push(`wait ${ms}`); // 3400 is the toast timer
+      fn();
+      return 1;
+    };
+    return r;
+  }
+
+  test('Brew [#39]: every workflow refuses to start while disconnected', async () => {
+    const r = rig();
+    r.state.isConnected = false;
+    const { ctx } = r.h;
+    const starts = [
+      () => ctx.brewPreset('Espresso', 1, 0),
+      () => ctx.brewCustomRecipe(40, 0),
+      () => ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2),
+      () => ctx.startTwoStageBloomMacro(40, 60, 130, 2),
+      () => ctx.startSystemRinseWorkflow()
+    ];
+    for (const start of starts) {
+      r.el.toast.textContent = '';
+      await start();
+      assert.equal(r.toast(), 'Please connect to the machine first!');
+    }
+    assert.deepEqual(r.trace, []);
+    assert.equal(r.state.activeWorkflow, null);
+  });
+
+  test('Brew [#39]: a preset shows its sheet with a duration per drink size, and a failed write does not', async () => {
+    const r = rig();
+    await r.h.ctx.brewPreset('Espresso', 1, 2);
+    assert.deepEqual(r.writes(), ['03050704000000000201']);
+    assert.equal(r.title(), 'Brewing Espresso');
+    assert.equal(r.sub(), 'Temperature: Max ~90°C');
+    assert.equal(r.open(), true);
+    assert.equal(r.el.brewProgressBar.style.width, '0%');
+    assert.equal(Array.from(r.h.activeIntervals.values()).at(-1).ms, 250);
+    r.elapse(10);
+    assert.equal(r.el.brewProgressBar.style.width, '40%');
+
+    for (const [sizeCode, seconds] of [[0, 18], [1, 25], [2, 40], [5, 50], [4, 45], [7, 30]]) {
+      await r.h.ctx.brewPreset('Drink', sizeCode, 0);
+      assert.equal(r.state.brewDurationSec, seconds, `size ${sizeCode}`);
+    }
+
+    const failed = rig();
+    failed.fail = true;
+    await failed.h.ctx.brewPreset('Espresso', 1, 2);
+    assert.equal(failed.toast(), 'Brew error: boom');
+    assert.equal(failed.open(), false);
+  });
+
+  test('Brew [#39]: a custom recipe writes the recipe, waits 250 ms, then brews', async () => {
+    const r = rig();
+    await r.h.ctx.brewCustomRecipe(40, 160, { temp: 0, splitTemp: false });
+    assert.deepEqual(r.trace, ['01100800000100280200A0', 'wait 250', '03050704000000000007']);
+    assert.equal(r.title(), 'Brewing Custom (40ml + 160ml)');
+    assert.equal(r.sub(), 'Temp: Hot ~85°C • Coffee → Water');
+    assert.equal(r.state.brewDurationSec, 66);
+
+    await r.h.ctx.brewCustomRecipe(15, 0, { temp: 2, splitTemp: false, seq: 'water-first' });
+    assert.equal(r.state.brewDurationSec, 15);
+    assert.equal(r.sub(), 'Temp: Max ~90°C • Water → Coffee');
+
+    r.trace.length = 0;
+    await r.h.ctx.brewCustomRecipe(0, 0);
+    assert.equal(r.toast(), 'Set at least Coffee or Water volume above 0 ml!');
+    assert.deepEqual(r.trace, []);
+
+    // Which temperature a single-stage brew uses.
+    const temp = async (coffeeMl, waterMl, options) => {
+      r.trace.length = 0;
+      await r.h.ctx.brewCustomRecipe(coffeeMl, waterMl, options);
+      return r.writes().at(-1).slice(-4, -2);
+    };
+    assert.equal(await temp(0, 200, { temp: 0, coffeeTemp: 2, waterTemp: 1 }), '01', 'water only: water temp');
+    assert.equal(await temp(40, 0, { temp: 0, coffeeTemp: 2, waterTemp: 1 }), '02', 'coffee only: coffee temp');
+    assert.equal(await temp(40, 160, { temp: 0, splitTemp: false, coffeeTemp: 2, waterTemp: 1 }), '00', 'split off: single temp');
+    assert.equal(await temp(40, 160, { temp: 0, coffeeTemp: 2, waterTemp: 2 }), '02', 'equal temps: coffee temp');
+
+    r.fail = true;
+    await r.h.ctx.brewCustomRecipe(40, 0);
+    assert.equal(r.toast(), 'Error: boom');
+  });
+
+  const split = (r) => r.h.ctx.brewCustomRecipe(40, 160, { coffeeTemp: 2, waterTemp: 1, seq: 'coffee-first' });
+
+  test('Brew [#39]: split-temp announces stage 2 and waits 350 ms after Ready before sending it', async () => {
+    const r = rig();
+    await split(r);
+    assert.equal(r.title(), 'Stage 1/2: 40ml Coffee (Max ~90°C)');
+    assert.equal(r.sub(), 'Next up automatically: Stage 2/2: 160ml Water (Warm ~80°C)');
+    r.trace.length = 0;
+    await r.status(2, 4);
+    await r.status(4, 2);
+    assert.deepEqual(r.trace, ['wait 350', '01100800000200A0000000', 'wait 250', '03050704000000000107']);
+    assert.equal(r.title(), 'Stage 2/2: 160ml Water (Warm ~80°C)');
+    assert.equal(r.open(), true);
+
+    const failed = rig();
+    failed.fail = true;
+    await split(failed);
+    assert.equal(failed.state.activeWorkflow, null);
+    assert.equal(failed.toast(), 'Error: boom');
+  });
+
+  test('Brew [#39]: without notifications the fallback timer moves each workflow on', async () => {
+    const two = rig();
+    await split(two);
+    two.trace.length = 0;
+    await two.elapse(two.state.brewDurationSec + 36);
+    assert.deepEqual(two.trace, ['01100800000200A0000000', 'wait 250', '03050704000000000107'], 'no settle delay');
+
+    const single = rig();
+    await single.h.ctx.brewPreset('Espresso', 1, 0);
+    await single.elapse(24);
+    assert.equal(single.open(), true);
+    await single.elapse(26);
+    assert.equal(single.open(), false);
+    assert.equal(single.state.isBrewing, false);
+
+    const bloom = rig();
+    await bloom.h.ctx.startTwoStageBloomMacro(40, 60, 130, 2);
+    await bloom.elapse(bloom.state.brewDurationSec + 36);
+    assert.equal(bloom.state.activeWorkflow.soakStarted, true);
+    assert.equal(bloom.title(), 'Soaking / Blooming Capsule (60s)');
+
+    const rinse = rig();
+    await rinse.h.ctx.startSystemRinseWorkflow();
+    rinse.trace.length = 0;
+    await rinse.elapse(rinse.state.brewDurationSec + 36);
+    assert.deepEqual(rinse.trace, ['wait 400', '03050704000000000002']);
+    assert.equal(rinse.title(), 'System Rinse (2/5)');
+  });
+
+  test('Brew [#39]: water-pause soak counts ml, soaks on tank-empty, and Resume flushes the rest', async () => {
+    const r = rig();
+    await r.h.ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2);
+    assert.deepEqual(r.trace, ['0110080000010082000000', 'wait 250', '03050704000000000207']);
+    assert.equal(r.title(), 'Phase 1: Wetting Capsule (40 ml target)');
+    assert.equal(r.sub(), 'At ~40 ml (~12s), lift water tank 1 cm (or let low water run out) to pause chamber!');
+    assert.equal(r.soakShown(), true);
+    assert.equal(r.el.soakTimerDisplay.textContent, '01:00');
+
+    await r.elapse(5);
+    assert.equal(r.title(), 'Phase 1: ~17 / 40 ml pumped');
+    await r.elapse(12);
+    assert.equal(r.title(), 'Reached ~40 ml! Lift Water Tank Now!');
+
+    r.trace.length = 0;
+    await r.status(4, 4, true);
+    assert.equal(r.toast(), 'Water pause detected! Starting soak timer.');
+    assert.equal(r.title(), 'Soaking / Blooming Capsule (60s)');
+    assert.equal(r.sub(), 'Chamber clamped! Refill/seat water tank, then tap Resume when timer reaches 00:00.');
+    await r.tick();
+    assert.equal(r.el.soakTimerDisplay.textContent, '00:59');
+    assert.equal(r.el.soakTimeoutHint.textContent, 'Firmware LONG_BREW_TIMEOUT window remaining: 04:59');
+    assert.equal(r.el.brewProgressBar.style.width, '2%');
+    for (let i = 0; i < 59; i++) await r.tick();
+    assert.equal(r.title(), 'Soak Complete — Tap Resume!');
+    assert.equal(r.toast(), 'Soak / Bloom timer complete! Ready for Phase 2.');
+    assert.deepEqual(r.writes(), [], 'water-pause never resumes by itself');
+
+    await r.click('btnResumeAfterSoak');
+    await r.settle();
+    assert.deepEqual(r.writes(), ['011008000001005A000000', '03050704000000000207']);
+    assert.equal(r.title(), 'Phase 2: Extracting 90 ml (Max ~90°C)');
+    assert.equal(r.soakShown(), false);
+
+    const failed = rig();
+    failed.fail = true;
+    await failed.h.ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2);
+    assert.equal(failed.state.activeWorkflow, null);
+    assert.equal(failed.toast(), 'Error: boom');
+    assert.equal(failed.soakShown(), false);
+  });
+
+  test('Brew [#39]: bloom soaks after stage 1 and sends the flush itself at 00:00', async () => {
+    const r = rig();
+    await r.h.ctx.startTwoStageBloomMacro(15, 10, 30, 2);
+    assert.equal(r.title(), 'Stage 1/2: Pulling 15 ml (Max ~90°C)');
+    assert.equal(r.sub(), 'After 15 ml finishes, 10s countdown will start automatically.');
+    assert.equal(r.soakShown(), true);
+    assert.equal(r.el.soakTimerDisplay.textContent, '00:10');
+    r.trace.length = 0;
+    await r.status(2, 4);
+    await r.status(4, 2);
+    assert.equal(r.sub(), 'Countdown active! Re-drop cleaning capsule & flick slider if needed; Stage 2 fires at 00:00.');
+    for (let i = 0; i < 10; i++) await r.tick();
+    assert.deepEqual(r.writes(), ['011008000001001E000000', '03050704000000000207']);
+    assert.equal(r.state.activeWorkflow, null);
+    assert.equal(r.soakShown(), false);
+    assert.equal(r.title(), 'Phase 2: Extracting 30 ml (Max ~90°C)');
+
+    const failed = rig();
+    failed.fail = true;
+    await failed.h.ctx.startTwoStageBloomMacro(15, 10, 30, 2);
+    assert.equal(failed.state.activeWorkflow, null);
+    assert.equal(failed.toast(), 'Error: boom');
+  });
+
+  test('Brew [#39]: Tank Lifted starts the soak countdown by hand, and disconnect stops it', async () => {
+    const r = rig();
+    await r.h.ctx.startWaterPauseSoakWorkflow(40, 90, 130, 2);
+    await r.click('btnTriggerSoakTimer');
+    assert.equal(r.title(), 'Soaking / Blooming Capsule (90s)');
+    assert.equal(r.h.activeIntervals.size, 1, 'the brew ticker stops, only the countdown runs');
+    r.h.ctx.onDisconnected();
+    assert.equal(r.h.activeIntervals.size, 0);
+    assert.equal(r.open(), false);
+    assert.equal(r.soakShown(), false);
+    assert.equal(r.state.activeWorkflow, null);
+  });
+
+  test('Brew [#39]: a brew started on the machine gets a sheet that closes on Ready', async () => {
+    const r = rig();
+    await r.status(2, 4);
+    assert.equal(r.title(), 'Extraction in Progress');
+    assert.equal(r.sub(), 'Machine is running...');
+    assert.equal(r.state.brewDurationSec, 30);
+    assert.equal(r.open(), true);
+    await r.status(4, 2);
+    assert.equal(r.open(), false);
+    assert.equal(r.title(), 'Brew Complete');
+    assert.equal(r.el.brewProgressBar.style.width, '100%');
+    assert.deepEqual(r.writes(), []);
+  });
+
+  test('Brew [#39]: Stop sends the abort frame and closes; a failed abort leaves the sheet up', async () => {
+    const r = rig();
+    await r.h.ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2);
+    r.trace.length = 0;
+    await r.click('btnStopBrew');
+    await r.settle();
+    assert.deepEqual(r.writes(), ['03060102']);
+    assert.equal(r.open(), false);
+    assert.equal(r.soakShown(), false);
+    assert.equal(r.state.activeWorkflow, null);
+    assert.equal(r.el.badgeScheduleStatus.textContent, 'Idle');
+    assert.equal(r.toast(), 'Action cancelled.');
+
+    const failed = rig();
+    await failed.h.ctx.brewPreset('Lungo', 2, 0);
+    failed.fail = true;
+    await failed.click('btnStopBrew');
+    await failed.settle();
+    assert.equal(failed.open(), true);
+  });
+
+  test('Brew [#39]: a rejected command drops the soak and rinse workflows and says why', async () => {
+    const reject = (r) => {
+      const bytes = new Uint8Array(20);
+      bytes[3] = 0x24;
+      bytes[4] = 0x03;
+      r.h.ctx.handleRawCharacteristicBytes(r.h.eval('BLE_UUIDS.CHAR_CMD_RESPONSE'), bytes);
+    };
+    const reason = 'Spent capsule container is full! Please empty the bin.';
+
+    const soak = rig();
+    await soak.h.ctx.startTwoStageBloomMacro(40, 60, 130, 2);
+    await soak.status(2, 4);
+    await soak.status(4, 2);
+    reject(soak);
+    assert.equal(soak.h.activeIntervals.size, 0);
+    assert.equal(soak.open(), false);
+    assert.equal(soak.soakShown(), false);
+    assert.equal(soak.toast(), reason);
+    assert.equal(soak.el.ledBannerTitle.textContent, 'Brew Command Rejected by Machine');
+    assert.equal(soak.el.ledBannerDesc.textContent, reason);
+
+    const rinse = rig();
+    await rinse.h.ctx.startSystemRinseWorkflow();
+    reject(rinse);
+    assert.equal(rinse.el.badgeRinseStatus.textContent, 'Idle (5 Shots)');
+    assert.equal(rinse.el.btnStartSystemRinse.disabled, false);
+  });
+
+  test('Brew [#39]: a failed rinse shot halts the rinse with the reason', async () => {
+    const r = rig();
+    r.fail = true;
+    await r.h.ctx.startSystemRinseWorkflow();
+    assert.equal(r.state.activeWorkflow, null);
+    assert.equal(r.el.badgeRinseStatus.textContent, 'Error');
+    assert.equal(r.el.rinseStatusText.textContent, 'System rinse halted at step 1: boom');
+    assert.equal(r.toast(), 'System rinse error: boom');
+  });
+
+  test('Brew [#39]: while stage 2 waits for the slider, the sheet says to close it', async () => {
+    const r = rig();
+    await split(r);
+    await r.status(2, 4);
+    await r.status(4, 2);
+    const bytes = new Uint8Array(20);
+    bytes[3] = 0x24;
+    bytes[4] = 0x12;
+    r.h.ctx.handleRawCharacteristicBytes(r.h.eval('BLE_UUIDS.CHAR_CMD_RESPONSE'), bytes);
+    assert.equal(r.title(), 'Open & Close Slider for Stage 2');
+    assert.equal(r.sub(), 'Hardware requires slider cycle before Stage 2/2: 160ml Water (Warm ~80°C). Open & close slider now...');
+    r.h.ctx.handleRawCharacteristicBytes(r.h.eval('BLE_UUIDS.CHAR_SLIDER'), new Uint8Array([0x00]));
+    assert.equal(r.sub(), 'Slider open — close slider to launch Stage 2/2: 160ml Water (Warm ~80°C)');
+  });
+
+  test('Brew [#39]: a saved bloom recipe runs the water-pause soak at the picked temperature', async () => {
+    const r = rig();
+    const idx = r.state.savedRecipes.findIndex((recipe) => recipe.id === 'preset-bloom-espresso');
+    r.state.recipeTempOverrides['preset-bloom-espresso'] = 1;
+    await r.h.ctx.executeSavedRecipe(idx);
+    assert.deepEqual(r.writes(), ['011008000001001E000000', '03050704000000000107']);
+    assert.equal(r.state.activeWorkflow.type, 'water-pause-soak');
+    assert.equal(r.state.activeWorkflow.waitSec, 10);
+  });
+}

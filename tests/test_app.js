@@ -2304,6 +2304,9 @@ test('Feature [#43]: the shared dial slot limits match the Classic selector', as
   assert.deepEqual(DIAL_SLOTS.map(({ min, max }) => ({ min, max })), classic);
 });
 
+// Brew workflow tests live in their own file, so parallel view work does not collide here.
+(await import('./test_brew.js')).default(test, createAppHarness);
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
