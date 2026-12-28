@@ -15,7 +15,7 @@ import {
 import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readStoredAuthKey, writeStoredAuthKey, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 
-const APP_VERSION = '0.14.14';
+const APP_VERSION = '0.14.15';
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
 const M3_PREFS_STORAGE_KEY = 'notpresso_m3_prefs';
