@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test } from '@playwright/test';
 import { openApp } from '../support/app.js';
 
 const START = '10 minutes after emptying';
@@ -44,5 +44,5 @@ test('standby without steam-out first does not start the lockout', async ({ page
 
   await machine.pushStatus({ state: 9 });
   await ui.expectLockoutBannerHidden();
-  await expect(page.locator('#emptyingLockoutAnnounce')).toHaveText('');
+  await ui.expectLockoutAnnounceEmpty();
 });

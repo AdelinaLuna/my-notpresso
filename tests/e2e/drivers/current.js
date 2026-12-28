@@ -177,6 +177,9 @@ export function currentUi(page, machine) {
     async expectLockoutAnnounce(text) {
       await expect(byId('emptyingLockoutAnnounce')).toHaveText(text);
     },
+    async expectLockoutAnnounceEmpty() {
+      await expect(byId('emptyingLockoutAnnounce')).toHaveText('');
+    },
     async expectLockoutBannerHidden() {
       await expect(byId('emptyingLockoutBanner')).toBeHidden();
     },
