@@ -1,1 +1,66 @@
 /* brew view styles. */
+.presets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
+@media (min-width: 600px) { .presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.preset, .preset [slot="content"] { display: block; min-width: 0; }
+
+.preset-row { display: flex; align-items: center; gap: 8px; }
+.preset-toggle {
+  flex: 1; min-width: 0; min-height: 48px; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.preset-toggle:focus-visible, .drag-handle:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.preset-name { font-size: 1rem; font-weight: 500; }
+.preset-name::after { content: ""; display: inline-block; margin-inline-start: 8px; border: 4px solid transparent; border-top-color: currentColor; translate: 0 2px; }
+.preset-toggle[aria-expanded="true"] .preset-name::after { rotate: 180deg; translate: 0 -2px; }
+.preset-sub, .fav-desc, .fav-vol, .hint { font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+
+.preset-panel { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.preset-label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.875rem; }
+.preset-value { color: var(--md-sys-color-primary); }
+.preset m3e-slider { width: 100%; }
+.preset-stages { display: flex; flex-direction: column; gap: 8px; }
+.preset-stage { display: flex; flex-direction: column; gap: 8px; }
+.preset-stage h3 { margin: 0; font-size: 0.875rem; font-weight: 500; }
+.stage-badge { padding: 2px 8px; border-radius: 999px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); font-size: 0.75rem; }
+.preset-swap { align-self: center; }
+.preset-summary { margin: 0; font-size: 0.875rem; text-align: end; }
+.preset-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.preset .hint, .favorites-section .hint { margin: 0; }
+
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.section-head h2 { margin: 0; }
+.section-head m3e-button { margin-inline-start: auto; }
+.favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.favorite {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; min-width: 0;
+  padding: 12px 12px 12px 4px; border-radius: 12px; background: var(--md-sys-color-surface-container);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.favorite.is-dragging { background: var(--md-sys-color-surface-container-highest); box-shadow: 0 4px 12px rgb(0 0 0 / 35%); }
+.drag-handle {
+  grid-row: span 2; align-self: stretch; width: 32px; padding: 0; border: 0; background: none; border-radius: 8px;
+  color: var(--md-sys-color-on-surface-variant); cursor: grab; touch-action: none;
+}
+.fav-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; min-width: 0; }
+.fav-name { font-weight: 500; overflow-wrap: anywhere; }
+.fav-desc { grid-column: 1 / -1; }
+.fav-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.fav-actions m3e-segmented-button { flex: 1 1 260px; } /* on a phone, Brew and Edit share the next line */
+
+/* Active brew sheet. */
+#sheet-brew .sheet-header { gap: 12px; }
+#sheet-brew .sheet-header h2 { min-width: 0; }
+.brew-stop { flex: none; }
+#sheet-brew .sheet-body { align-items: stretch; gap: 12px; }
+.brew-detail { min-height: 2.5em; }
+.brew-soak { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.soak-timer { font-size: 2.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.brew-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+@media (max-height: 500px) {
+  #sheet-brew .sheet-body { gap: 4px; }
+  #sheet-brew .sheet-header h2 { font-size: 1rem; }
+  .brew-detail { min-height: 0; font-size: 0.875rem; }
+  .brew-soak { gap: 4px; }
+  .brew-soak .hint { margin: 0; }
+  .soak-timer { font-size: 1.75rem; }
+}

@@ -14,7 +14,7 @@ import {
 import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout, moveRecipe } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
-import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
+import { decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP, INVALID_AUTH_KEY_MESSAGE } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
 import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale } from './src/core/descale.js';

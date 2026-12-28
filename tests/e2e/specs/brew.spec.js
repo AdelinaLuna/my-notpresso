@@ -115,3 +115,146 @@ test('two-stage bloom waits for the soak, then Resume sends the flush', async ({
     cmd('03 05 07 04 00 00 00 00 02 07'),
   ]);
 });
+
+test('a preset with its own volume and temperature brews a custom recipe', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.expandPreset('espresso');
+  await ui.setPresetVolume('espresso', 'coffee', 55);
+  await ui.setPresetTemp('espresso', 'drink', 2);
+  await ui.expectPresetAction('espresso', /55ml.*90°C/);
+  await ui.brewPresetTweaked('espresso');
+  await expect.poll(() => machine.writes()).toEqual([
+    cmd('01 10 08 00 00 01 00 37 00 00 00'),
+    cmd('03 05 07 04 00 00 00 00 02 07'),
+  ]);
+});
+
+test('reset returns an expanded preset to its factory button', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.expandPreset('lungo');
+  await ui.setPresetTemp('lungo', 'drink', 1);
+  await ui.resetPreset('lungo');
+  await ui.brewPreset('lungo'); // the card is still open, so this is the tweaked path
+  await expect.poll(() => machine.writes()).toEqual([cmd('03 05 07 04 00 00 00 00 00 02')]);
+});
+
+test('swapping americano stages pours water first', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.expandPreset('americano');
+  await ui.swapPresetStages('americano');
+  await ui.brewPresetTweaked('americano');
+  await expect.poll(() => machine.writes()).toEqual([
+    cmd('01 10 08 00 00 02 00 7d 01 00 19'),
+    cmd('03 05 07 04 00 00 00 00 00 07'),
+  ]);
+});
+
+test('a favorite brews at the temperature picked on its card', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.setFavoriteTemp('Espresso Medium Americano', 2);
+  await ui.brewFavorite('Espresso Medium Americano');
+  await expect.poll(() => machine.writes()).toEqual([
+    cmd('01 10 08 00 00 01 00 28 02 00 78'),
+    cmd('03 05 07 04 00 00 00 00 02 07'),
+  ]);
+});
+
+test('a bloom favorite pauses when the tank runs empty and Resume flushes the rest', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.brewFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  const phase1 = [cmd('01 10 08 00 00 01 00 1e 00 00 00'), cmd('03 05 07 04 00 00 00 00 02 07')];
+  await expect.poll(() => machine.writes()).toEqual(phase1);
+  await ui.expectSoakVisible();
+
+  await machine.pushStatus({ state: 4, tankEmpty: true });
+  await ui.expectBrewSheet('Soaking / Blooming Capsule (10s)');
+  await ui.resumeAfterSoak();
+  await expect.poll(() => machine.writes()).toEqual([
+    ...phase1,
+    cmd('01 10 08 00 00 01 00 0f 00 00 00'),
+    cmd('03 05 07 04 00 00 00 00 02 07'),
+  ]);
+});
+
+test('Tank Lifted starts the soak countdown by hand', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.connect();
+  await ui.brewFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.startSoakTimer();
+  await ui.expectBrewSheet('Soaking / Blooming Capsule (10s)');
+  await ui.expectSoakTimer(/^00:0\d$/); // counting down from 00:10
+});
+
+test('a brew started on the machine shows the sheet until Ready', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.pushStatus({ state: 4 });
+  await ui.expectBrewSheet('Extraction in Progress');
+  await machine.pushStatus({ state: 2 });
+  await ui.expectBrewSheetClosed();
+});
+
+test('favorites reorder by dragging the handle, and the order is saved', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.dragFavoriteAbove('Water Lazy Hot Pots', 'Water Lungo Extra Hot');
+  const names = () => page.evaluate(() => JSON.parse(localStorage.getItem('notpresso_saved_recipes_v3')).slice(0, 2).map((r) => r.name));
+  await expect.poll(names).toEqual(['Water Lazy Hot Pots', 'Water Lungo Extra Hot']);
+  await ui.expectToast('Moved "Water Lazy Hot Pots"');
+});
+
+test('a favorite opens in Craft, and Manage goes to the library', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.editFavorite('Espresso Medium Americano');
+  await ui.expectTab('custom');
+  await ui.goTab('brew');
+  await ui.manageLibrary();
+  await ui.expectTab('saved');
+});
+
+// New UI only: the Classic overlay has no Back handling to compare with.
+test('the brew sheet stays through Escape, Back and an outside tap, and Stop stays on screen', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui } = await openApp(page);
+  await ui.connect();
+  await ui.brewFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.expectSoakVisible();
+
+  await page.keyboard.press('Escape');
+  await page.goBack();
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(500); // give a wrongly dismissed sheet time to close
+  await expect(page.locator('#sheet-brew')).toHaveJSProperty('open', true); // its title keeps counting
+  expect(new URL(page.url()).pathname).toBe('/');
+  await expect(page.locator('#sheet-brew .brew-stop')).toBeInViewport();
+
+  await ui.stopBrew();
+  await ui.expectBrewSheetClosed();
+  await page.goBack(); // no history entry left behind
+  expect(page.url()).toBe('about:blank');
+});
+
+test('favorites reorder from the keyboard too', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  await openApp(page);
+  const handle = page.locator('.favorite .drag-handle').first();
+  await handle.focus();
+  await handle.press('ArrowDown');
+  const second = () => page.evaluate(() => JSON.parse(localStorage.getItem('notpresso_saved_recipes_v3'))[1].name);
+  await expect.poll(second).toBe('Water Lungo Extra Hot');
+  await expect(page.locator('.favorite').nth(1).locator('.drag-handle')).toBeFocused();
+});

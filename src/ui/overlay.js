@@ -30,7 +30,8 @@ window.addEventListener('popstate', () => {
     marker = false;
   } else if (marker) {
     marker = false;
-    stack.pop()?.hide();
+    // A locked overlay (the brew sheet) swallows Back; sync() restores the history entry.
+    if (!stack.at(-1)?.hasAttribute('data-locked')) stack.pop()?.hide();
   }
   sync();
 });
@@ -47,7 +48,7 @@ export function openOverlay(element) {
     tracked.add(element);
     // A sheet treats a click or Escape aimed at a dialog above it as "outside": only the top one may cancel.
     element.addEventListener('cancel', (event) => {
-      if (stack.at(-1) !== element) event.preventDefault();
+      if (stack.at(-1) !== element || element.hasAttribute('data-locked')) event.preventDefault();
     });
     element.addEventListener('closed', (event) => {
       if (event.target !== element) return;
@@ -67,20 +68,25 @@ export function openOverlay(element) {
 
 const host = () => document.querySelector('m3e-theme');
 
-/** A modal bottom sheet with a title and Close button. Opening one replaces any other open sheet. */
-export function createSheet(id, title) {
+/**
+ * A modal bottom sheet with a title and Close button. Opening one replaces any other open sheet.
+ * `dismissible: false` leaves closing to the caller: no Close button, swipe, outside tap, Escape or Back.
+ */
+export function createSheet(id, title, { dismissible = true } = {}) {
   const body = h('div', { class: 'sheet-body' });
   // Without a "fit" detent the sheet opens at half height and clips on a short screen.
-  const element = h('m3e-bottom-sheet', { id, modal: true, handle: true, hideable: true, detents: 'fit' },
+  const heading = h('h2', {}, title);
+  const element = h('m3e-bottom-sheet', { id, modal: true, handle: dismissible, hideable: dismissible, detents: 'fit', 'data-locked': !dismissible },
     h('div', { slot: 'header', class: 'sheet-header' },
-      h('h2', {}, title),
-      h('m3e-icon-button', { 'aria-label': 'Close', onclick: () => element.hide() }, icon('close'))),
+      heading,
+      dismissible && h('m3e-icon-button', { 'aria-label': 'Close', onclick: () => element.hide() }, icon('close'))),
     body);
   element.setAttribute('aria-label', title);
   host().append(element);
   return {
     element,
     body,
+    heading,
     open() {
       for (const other of stack.filter((o) => o !== element && o.tagName === 'M3E-BOTTOM-SHEET')) {
         drop(other);

@@ -2,6 +2,7 @@
 // The new UI's driver (drivers/next/) has the same method names.
 import { expect } from '@playwright/test';
 import { classicSettings } from './classic-settings.js';
+import { dragAbove } from '../support/drag.js';
 
 const TAB_PANE = { brew: 'tab-presets', custom: 'tab-custom', bloom: 'tab-bloom', saved: 'tab-saved', machine: 'tab-machine' };
 
@@ -9,6 +10,8 @@ export function classicUi(page, machine) {
   const byId = (id) => page.locator(`#${id}`);
   const dialog = (accept) => page.once('dialog', (d) => (accept ? d.accept() : d.dismiss()));
   const libraryItem = (name) => page.locator('#libraryList .recipe-item', { hasText: name });
+  const preset = (key) => page.locator(`.drink-card[data-drink="${key}"]`);
+  const favorite = (name) => page.locator('#homeFavoritesList .home-favorite-card', { hasText: name });
 
   return {
     ...classicSettings(page),
@@ -61,6 +64,52 @@ export function classicUi(page, machine) {
     },
     async resumeAfterSoak() {
       await byId('btnResumeAfterSoak').click();
+    },
+    async expectSoakTimer(text) {
+      await expect(byId('soakTimerDisplay')).toHaveText(text);
+    },
+    async startSoakTimer() {
+      await byId('btnTriggerSoakTimer').click();
+    },
+    async expandPreset(key) {
+      await preset(key).locator('.drink-name').click();
+    },
+    async setPresetVolume(key, kind, ml) {
+      await preset(key).locator(`.preset-${kind}-slider`).fill(String(ml));
+    },
+    async setPresetTemp(key, stage, code) {
+      const group = stage === 'drink' ? '.preset-temp-btn' : `.preset-${stage}-temp-btn`;
+      await preset(key).locator(`${group}[data-temp="${code}"]`).click();
+    },
+    async swapPresetStages(key) {
+      await preset(key).locator('.btn-preset-swap-stages').click();
+    },
+    async resetPreset(key) {
+      await preset(key).locator('.btn-preset-reset').click();
+    },
+    async expectPresetAction(key, pattern) {
+      await expect(preset(key).locator('.btn-preset-brew-tweaked')).toHaveText(pattern);
+    },
+    async brewPresetTweaked(key) {
+      await preset(key).locator('.btn-preset-brew-tweaked').click();
+    },
+    async brewFavorite(name) {
+      await favorite(name).locator('.btn-home-fav-brew').click();
+    },
+    async setFavoriteTemp(name, mode) {
+      await favorite(name).locator(`.recipe-temp-pill[data-temp-mode="${mode}"]`).click();
+    },
+    async editFavorite(name) {
+      await favorite(name).locator('.btn-home-fav-edit').click();
+    },
+    async manageLibrary() {
+      await byId('btnJumpToLibrary').click();
+    },
+    async dragFavoriteAbove(name, other) {
+      await dragAbove(page, favorite(name).locator('.recipe-drag-handle'), favorite(other));
+    },
+    async expectTab(name) {
+      await expect(byId(TAB_PANE[name])).toBeVisible();
     },
 
     // Custom tab

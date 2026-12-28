@@ -192,7 +192,7 @@ export function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmp
 /**
  * Applies one characteristic value to `state`, logs it, and returns what happened (null if unusable).
  * CUP_VOLUME is only reported: whether to apply it depends on the caller's dial-write sequence.
- * A command rejection is only reported too: the brew workflow decides what it means.
+ * A command response is only reported too: the brew workflow decides what it means.
  */
 export function decodeValue(state, uuid, bytes, log) {
   if (!bytes || bytes.length === 0) {
@@ -269,13 +269,7 @@ export function decodeValue(state, uuid, bytes, log) {
   }
 
   if (uuid === BLE_UUIDS.CHAR_CMD_RESPONSE) {
-    const response = parseCommandResponse(bytes);
-    if (response.ack) {
-      log(`[06aa3a52 CommandResponse] ACK / DONE (${response.hex})`, 'rx');
-    } else if (!response.rejection) {
-      log(`[06aa3a52 CommandResponse] code=0x${response.respCode.toString(16)} sub=0x${response.subCode.toString(16)} (${response.hex})`, 'rx');
-    }
-    return { type: 'command-response', ...response };
+    return { type: 'command-response', ...parseCommandResponse(bytes) }; // the brew workflow logs and judges it
   }
 
   if (uuid === BLE_UUIDS.CHAR_SCHEDULE && bytes.length >= 6) {

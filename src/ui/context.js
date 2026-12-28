@@ -11,6 +11,11 @@
 //                 ('status', 'slider', 'command-response', 'schedule', ...)
 //   'dial'        a dial cup size was read on connect; preset defaults changed
 //   'recipes'     the saved library changed (emitted by ctx.saveRecipes)
+//   'brew'        ctx.brew.view changed
+//   'rinse'       ctx.brew.rinse changed
+//   'rejected'    reason text: the machine refused a command (already shown as a snackbar)
+//   'stopped'     the machine accepted an abort, which also cancels a scheduled brew
+//   'temps'       a per-cup temperature pick in state.recipeTempOverrides changed
 //   'edit-recipe' { id }  from Saved or Brew; Craft loads that entry of state.savedRecipes (#39-#41).
 //                 The sender also calls ctx.showTab('craft').
 //   'open-manual' { section, page }  opens the manual there, e.g. { section: 'descaling', page: 19 }
@@ -18,17 +23,21 @@
 //
 // Shared services:
 //   state, storage, log(msg, type), sleep(ms)
+//   brew                               the brew workflows; interface at the top of src/core/brew.js.
+//                                      Already fed with telemetry and disconnects: only call the starts and buttons.
 //   read(uuid), write(uuid, bytes)     queued GATT I/O; feed a read into handleValue(uuid, bytes)
 //   authenticate(force), getAuthKey(), setAuthKey(hex)
 //   saveAuthKey(text), createPairingKey(), factoryReset(confirm)   see src/core/session.js
 //   requireConnection()                false (with a snackbar) when not connected
 //   snackbar(text)
 //   confirm({ title, message, confirmLabel, cancelLabel, danger }) -> Promise<boolean>
-//   sheet(id, title) -> { element, body, open(), close() }   bottom sheet, Android Back closes it
+//   sheet(id, title, { dismissible }) -> { element, body, heading, open(), close() }
+//                                      bottom sheet, Android Back closes it (unless not dismissible)
 //   showTab('brew' | 'craft' | 'saved' | 'machine')
 //   saveRecipes()                      persists state.savedRecipes and emits 'recipes'
 // Icons: import { icon } from '../icons.js'. Elements: import { h } from '../dom.js'.
 import { state, saveSavedRecipes } from '../core/store.js';
+import { createBrew } from '../core/brew.js';
 import { log } from './log.js';
 import { createSheet, confirmDialog } from './overlay.js';
 import { createConnection } from './connection.js';
@@ -57,8 +66,29 @@ export function createContext({ showTab }) {
     alert: (message) => confirmDialog({ title: 'Bluetooth unavailable', message, cancelLabel: null })
   });
   const { ble, session } = connection;
+  const brew = createBrew({
+    state, log, sleep,
+    write: ble.write,
+    toast: snackbar,
+    onChange: () => emit('brew'),
+    onRinse: () => emit('rinse'),
+    onRejected: (reason) => emit('rejected', reason),
+    onStopped: () => emit('stopped')
+  });
+  const on = (name, handler) => {
+    if (!handlers.has(name)) handlers.set(name, []);
+    handlers.get(name).push(handler);
+  };
+  // Registered before any view mounts, so views always see the workflow state these leave behind.
+  on('value', (value) => {
+    if (value.type === 'status') return brew.status(value.prevState, value.stateCode, value.waterTankEmpty);
+    if (value.type === 'slider') brew.slider(value.open);
+    if (value.type === 'command-response') brew.commandResponse(value);
+  });
+  on('connection', () => { if (!state.isConnected) brew.reset(); });
 
   return {
+    brew,
     state,
     storage: localStorage,
     log,
@@ -85,10 +115,7 @@ export function createContext({ showTab }) {
       saveSavedRecipes(localStorage, state.savedRecipes);
       emit('recipes');
     },
-    on(name, handler) {
-      if (!handlers.has(name)) handlers.set(name, []);
-      handlers.get(name).push(handler);
-    },
+    on,
     emit
   };
 }
