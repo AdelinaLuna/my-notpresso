@@ -17,6 +17,7 @@ import { APP_VERSION } from './src/core/version.js';
 import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
+import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale } from './src/core/descale.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -2159,14 +2160,6 @@ function applyAppCalibrationProfile() {
 }
 
 // 14b. Live LED Telematics Decoder & Interactive Descaling Guide
-const WATER_HARDNESS_INFO = {
-  0: { label: 'Level 0: Very Soft (<5 °fH / <3 °dH)', cups: 4000 },
-  1: { label: 'Level 1: Soft (>7 °fH / >4 °dH)', cups: 3000 },
-  2: { label: 'Level 2: Medium (>13 °fH / >7 °dH)', cups: 2000 },
-  3: { label: 'Level 3: Hard (Default, >25 °fH / >14 °dH)', cups: 1500 },
-  4: { label: 'Level 4: Very Hard (>38 °fH / >21 °dH)', cups: 1000 }
-};
-
 function refreshLedTelematicsBanner() {
   updateLedTelematicsBanner({
     stateCode: state.machineState,
@@ -2258,105 +2251,6 @@ function tickEmptyingLockout() {
   if (state.isConnected) refreshLedTelematicsBanner(); // disconnect hides the LED banner; do not reveal it
 }
 
-const DESCALE_STEPS_DATA = {
-  1: {
-    title: 'Step 1 of 8 — Empty Tray & Capsule Bin',
-    bleTag: '06aa3a12: READY / STANDBY',
-    brewLed: 'Brew LED: ON', brewClass: 'vis-led-on',
-    maintLed: 'Maint: Slow Blink', maintClass: 'vis-led-warn vis-led-blink',
-    bevDial: 'Any', bevBlink: false,
-    tempDial: 'Any',
-    outlet: 'Tray & Bin Emptied',
-    tankLabel: 'Empty 0%', tankPct: 0, tankClass: '',
-    todo: 'Remove and empty the drip tray and used capsule container, reinsert them, and push the capsule slider fully closed.',
-    expect: 'Machine can be ON or OFF; if ON with descalingNeeded, Brew LED stays ON and Maintenance LED blinks slowly (Bit 5 = 1, Bit 46 = 1).'
-  },
-  2: {
-    title: 'Step 2 of 8 — Mix Descaling Solution',
-    bleTag: 'waterTankEmpty: 0',
-    brewLed: 'Brew LED: ON', brewClass: 'vis-led-on',
-    maintLed: 'Maint: Slow Blink', maintClass: 'vis-led-warn vis-led-blink',
-    bevDial: 'Any', bevBlink: false,
-    tempDial: 'Any',
-    outlet: 'No Flow',
-    tankLabel: 'Descaler MAX', tankPct: 100, tankClass: 'tank-acid',
-    todo: 'Pour 2 pouches of Nespresso liquid descaler into the water tank, fill with potable water up to MAX (~1.1–1.2 L), and seat the tank.',
-    expect: 'Water tank empty bit clears (0); tank is full of descaling solution ready to prime.'
-  },
-  3: {
-    title: 'Step 3 of 8 — Place 1.2 L Container & Turn OFF',
-    bleTag: 'state = 9 (POWER_SAVE)',
-    brewLed: 'Brew LED: OFF', brewClass: '',
-    maintLed: 'Maint LED: OFF', maintClass: '',
-    bevDial: 'Any', bevBlink: false,
-    tempDial: '0 (OFF) ←',
-    outlet: 'Container >= 1.2 L',
-    tankLabel: 'Descaler 100%', tankPct: 100, tankClass: 'tank-acid',
-    todo: 'Place a container (minimum 1.2 L / 41 oz) under the coffee and hot water outlets. Turn the Temperature dial anti-clockwise to 0.',
-    expect: 'Lights blink for 5 seconds, then all machine LEDs switch OFF into Standby (06aa3a12 state = 9 POWER_SAVE).'
-  },
-  4: {
-    title: 'Step 4 of 8 — Enter Descaling Mode (Handshake)',
-    bleTag: 'state = 5 -> 3 (DESCALING_READY)',
-    brewLed: 'Hold 6s -> Confirm', brewClass: 'vis-led-blink',
-    maintLed: 'Maint: Wait', maintClass: 'vis-led-warn',
-    bevDial: '☕ Ristretto', bevBlink: true,
-    tempDial: 'High (I) ✓',
-    outlet: 'Ready >= 1.2 L',
-    tankLabel: 'Descaler 100%', tankPct: 100, tankClass: 'tank-acid',
-    todo: '1) Hold Brew 6s (both dials flash). 2) Select Ristretto + press Brew. 3) Turn Temp dial to High (I) + press Brew to confirm (Low O cancels).',
-    expect: 'Both dials flash in Settings Mode (state = 5), then only Ristretto blinks (state = 3 DESCALING_READY). Once confirmed with High (I), mode is locked.'
-  },
-  5: {
-    title: 'Step 5 of 8 — Run Descaling Pass (Acid)',
-    bleTag: 'state = 6 (DESCALING)',
-    brewLed: 'Press to Pause', brewClass: 'vis-led-on',
-    maintLed: 'Maint: STEADY ON', maintClass: 'vis-led-warn',
-    bevDial: '☕ Ristretto', bevBlink: true,
-    tempDial: 'High (I)',
-    outlet: '💧 Acid Flowing',
-    tankLabel: 'Draining...', tankPct: 45, tankClass: 'tank-acid',
-    todo: 'Press Brew to start. If machine pauses and Maintenance LED blinks, empty tray/container, replace, and press Brew until tank empties.',
-    expect: 'Ristretto blinks and Maintenance LED stays steady ON (state = 6) as acid alternates between coffee and hot water spouts, then pauses with Maintenance LED blinking on empty tank.'
-  },
-  6: {
-    title: 'Step 6 of 8 — Rinse Tank, Tray & Support',
-    bleTag: 'state = 3 + waterEmpty = 1',
-    brewLed: 'Paused', brewClass: 'vis-led-warn',
-    maintLed: 'Maint: BLINKING', maintClass: 'vis-led-warn vis-led-blink',
-    bevDial: '☕ Ristretto', bevBlink: true,
-    tempDial: 'Locked',
-    outlet: 'Wash & Empty',
-    tankLabel: 'Rinse 0%', tankPct: 0, tankClass: '',
-    todo: 'Remove the empty water tank, drip tray, and cup support. Rinse all three thoroughly with fresh tap water to remove acid residue.',
-    expect: 'Machine waits in paused descaling state with Ristretto blinking and Maintenance LED blinking (state = 3, waterTankEmpty = 1).'
-  },
-  7: {
-    title: 'Step 7 of 8 — Refill 1.2 L Fresh Potable Water',
-    bleTag: 'state = 3 (DESCALING_READY)',
-    brewLed: 'Ready for Rinse', brewClass: 'vis-led-blink',
-    maintLed: 'Maint: BLINKING', maintClass: 'vis-led-warn vis-led-blink',
-    bevDial: '☕ Ristretto', bevBlink: true,
-    tempDial: 'Locked',
-    outlet: 'Empty Cont. Placed',
-    tankLabel: 'Fresh 1.2 L', tankPct: 100, tankClass: 'tank-fresh',
-    todo: 'Fill the rinsed water tank with at least 1.2 L (41 oz) fresh potable water, seat it, and place the emptied container back under the outlet.',
-    expect: 'waterTankEmpty clears (0); Ristretto icon keeps blinking while waiting for Brew press to start the final rinse.'
-  },
-  8: {
-    title: 'Step 8 of 8 — Run Rinse Cycle & Auto-Off',
-    bleTag: 'state = 6 -> 9 (POWER_SAVE)',
-    brewLed: 'Rinsing -> OFF', brewClass: 'vis-led-on',
-    maintLed: 'Steady -> OFF', maintClass: 'vis-led-on',
-    bevDial: '☕ Ristretto', bevBlink: true,
-    tempDial: 'Auto OFF',
-    outlet: '💧 Clear Rinse',
-    tankLabel: 'Fresh -> 0%', tankPct: 30, tankClass: 'tank-fresh',
-    todo: 'Press Brew to start rinsing until the tank empties, wait for automatic shut-off, then empty the drip tray.',
-    expect: 'Ristretto blinks and Maintenance LED stays steady ON during rinse, then machine turns OFF automatically (state = 9, descalingNeeded = 0). If Maint LED still blinks, < 1.2 L was added — repeat Steps 7–8.'
-  }
-};
-
 function updateDescaleGuideUI() {
   if (!el.descaleSteps) return;
   el.descaleSteps.forEach(stepEl => {
@@ -2364,58 +2258,40 @@ function updateDescaleGuideUI() {
     stepEl.classList.toggle('done-step', state.descaleDone ? true : num < state.descaleStep);
     stepEl.classList.toggle('active-step', !state.descaleDone && num === state.descaleStep);
   });
-  if (el.badgeDescalePhase) {
-    el.badgeDescalePhase.textContent = state.descaleDone ? 'Done ✓' : `Step ${state.descaleStep} / 8 (~20 min)`;
-  }
-
-  const info = DESCALE_STEPS_DATA[state.descaleStep] || DESCALE_STEPS_DATA[1];
+  const info = descaleView(state);
+  if (el.badgeDescalePhase) el.badgeDescalePhase.textContent = info.phase;
   if (el.visSlider) {
     el.visSlider.textContent = state.sliderOpen ? 'Slider: OPEN ⚠️' : 'Slider: CLOSED 🔒';
     el.visSlider.className = `vis-deck-pill ${state.sliderOpen ? 'vis-led-warn' : 'vis-led-on'}`;
   }
   if (el.visBrewBtn) {
-    el.visBrewBtn.textContent = state.descaleDone ? 'Brew LED: OFF' : info.brewLed;
-    el.visBrewBtn.className = `vis-deck-pill ${state.descaleDone ? '' : info.brewClass}`.trim();
+    el.visBrewBtn.textContent = info.brewLed;
+    el.visBrewBtn.className = `vis-deck-pill ${info.brewClass}`.trim();
   }
   if (el.visMaintLed) {
-    el.visMaintLed.textContent = state.descaleDone ? 'Maint LED: OFF ✓' : info.maintLed;
-    el.visMaintLed.className = `vis-deck-pill ${state.descaleDone ? 'vis-led-on' : info.maintClass}`.trim();
+    el.visMaintLed.textContent = info.maintLed;
+    el.visMaintLed.className = `vis-deck-pill ${info.maintClass}`.trim();
   }
   if (el.visBevDial) {
-    el.visBevDial.textContent = state.descaleDone ? '✓ Complete' : info.bevDial;
-    el.visBevDial.className = `vis-dial-val${!state.descaleDone && info.bevBlink ? ' vis-dial-blink' : ''}`;
+    el.visBevDial.textContent = info.bevDial;
+    el.visBevDial.className = `vis-dial-val${info.bevBlink ? ' vis-dial-blink' : ''}`;
   }
-  if (el.visTempDial) el.visTempDial.textContent = state.descaleDone ? '0 (OFF)' : info.tempDial;
-  if (el.visOutlet) el.visOutlet.textContent = state.descaleDone ? 'Tray Clean ✓' : info.outlet;
+  if (el.visTempDial) el.visTempDial.textContent = info.tempDial;
+  if (el.visOutlet) el.visOutlet.textContent = info.outlet;
   if (el.visTank) {
-    el.visTank.style.height = `${state.descaleDone ? 0 : info.tankPct}%`;
-    el.visTank.className = `vis-tank-fill ${state.descaleDone ? '' : info.tankClass}`.trim();
+    el.visTank.style.height = `${info.tankPct}%`;
+    el.visTank.className = `vis-tank-fill ${info.tankClass}`.trim();
   }
-  if (el.visTankLabel) el.visTankLabel.textContent = state.descaleDone ? 'Done 0%' : info.tankLabel;
-  if (el.visStepTitle) el.visStepTitle.textContent = state.descaleDone ? 'Descaling Complete ✓' : info.title;
-  if (el.visBleStateTag) el.visBleStateTag.textContent = state.descaleDone ? 'descalingNeeded = 0' : info.bleTag;
-  if (el.visWhatToDo) el.visWhatToDo.textContent = state.descaleDone ? 'Empty the drip tray and discard rinse water. Machine is ready for normal coffee use.' : info.todo;
-  if (el.visWhatToExpect) el.visWhatToExpect.textContent = state.descaleDone ? 'All LEDs OFF in standby; Maintenance LED descaling alert is cleared.' : info.expect;
+  if (el.visTankLabel) el.visTankLabel.textContent = info.tankLabel;
+  if (el.visStepTitle) el.visStepTitle.textContent = info.title;
+  if (el.visBleStateTag) el.visBleStateTag.textContent = info.bleTag;
+  if (el.visWhatToDo) el.visWhatToDo.textContent = info.todo;
+  if (el.visWhatToExpect) el.visWhatToExpect.textContent = info.expect;
 }
 
 function syncDescaleStepFromTelemetry(prevState, newState, waterTankEmpty, descalingNeeded) {
-  if (newState === 5 && state.descaleStep < 4) {
-    state.descaleStep = 4;
-    state.descaleDone = false;
-  } else if (newState === 3 && state.descaleStep < 4) {
-    state.descaleStep = 4;
-    state.descaleDone = false;
-  } else if (newState === 6) {
-    state.descaleStep = state.descaleStep >= 6 ? 8 : 5;
-    state.descaleDone = false;
-  } else if ((newState === 3 || prevState === 6) && waterTankEmpty && state.descaleStep === 5) {
-    state.descaleStep = 6;
-    showToast('Tank emptied! Rinse parts & refill 1.2 L fresh water (Steps 6–7).');
-  } else if (prevState === 6 && newState === 9 && state.descaleStep >= 7 && !descalingNeeded) {
-    state.descaleStep = 8;
-    state.descaleDone = true;
-    showToast('Descaling & Rinsing complete! Machine switched OFF.');
-  }
+  const message = syncDescaleStep(state, prevState, newState, waterTankEmpty, descalingNeeded);
+  if (message) showToast(message);
   updateDescaleGuideUI();
 }
 
@@ -2427,45 +2303,25 @@ function jumpToDescaleGuide() {
 }
 
 async function prepareDescaleViaBle() {
-  state.descaleStep = 1;
-  state.descaleDone = false;
+  goToDescaleStep(state, 1);
   updateDescaleGuideUI();
 
   if (!state.isConnected) {
     const hLevel = parseInt(el.selectWaterHardness ? el.selectWaterHardness.value : '3', 10);
-    const hInfo = WATER_HARDNESS_INFO[hLevel] || WATER_HARDNESS_INFO[3];
-    if (el.descalePrepStatus) {
-      el.descalePrepStatus.textContent = `Offline checklist ready • Configured hardness: ${hInfo.label} (${hInfo.cups} cups interval). Connect via BLE for live sensor checks & step tracking.`;
-    }
+    if (el.descalePrepStatus) el.descalePrepStatus.textContent = descaleOfflineText(hLevel);
     showToast('Checklist reset to Step 1 (Connect BLE for live tracking)');
     return;
   }
 
   try {
-    // Clear any scheduled timer safely before starting maintenance (03 06 01 02)
-    const stopPayload = new Uint8Array([0x03, 0x06, 0x01, 0x02]);
-    log(`Pre-descale BLE prep: clearing timers (03 06 01 02)`, 'tx');
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, stopPayload).catch((e) => {
-      log(`Pre-descale stop note: ${e.message}`, 'warn');
+    await prepareDescale({
+      log,
+      sleep,
+      read: (uuid) => readBleCharacteristic(uuid),
+      write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
+      onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes)
     });
-    await sleep(150);
-
-    for (const uuid of [BLE_UUIDS.CHAR_MACHINE_STATUS, BLE_UUIDS.CHAR_USER_SETTINGS]) {
-      const bytes = await readBleCharacteristic(uuid).catch((e) => {
-        log(`Pre-descale read ${uuid.substring(4, 8)} note: ${e.message}`, 'warn');
-        return null;
-      });
-      if (bytes) handleRawCharacteristicBytes(uuid, bytes);
-      await sleep(100);
-    }
-
-    const hInfo = WATER_HARDNESS_INFO[state.waterHardnessLevel] || WATER_HARDNESS_INFO[3];
-    const sliderTxt = state.sliderOpen ? 'OPEN ✗ (Close slider!)' : 'Closed ✓';
-    const binTxt = state.capsuleContainerFull ? 'FULL ✗ (Empty bin!)' : 'OK ✓';
-    const descaleTxt = state.descalingNeeded ? 'Needed ⚠️' : 'OK ✓';
-    if (el.descalePrepStatus) {
-      el.descalePrepStatus.textContent = `BLE Ready • Timers cleared • Slider: ${sliderTxt} • Bin: ${binTxt} • ${hInfo.label} (${hInfo.cups} cups) • Flag: ${descaleTxt}`;
-    }
+    if (el.descalePrepStatus) el.descalePrepStatus.textContent = descaleReadyText(state, ' ⚠️');
     showToast('Machine checked & timers cleared via BLE!');
   } catch (err) {
     log(`Pre-descale prep note: ${err.message}`, 'warn');
@@ -3090,30 +2946,26 @@ function initListeners() {
   if (el.btnBlePrepDescale) el.btnBlePrepDescale.addEventListener('click', prepareDescaleViaBle);
   if (el.btnDescalePrevStep) {
     el.btnDescalePrevStep.addEventListener('click', () => {
-      state.descaleDone = false;
-      state.descaleStep = Math.max(1, state.descaleStep - 1);
+      goToDescaleStep(state, state.descaleStep - 1);
       updateDescaleGuideUI();
     });
   }
   if (el.btnDescaleNextStep) {
     el.btnDescaleNextStep.addEventListener('click', () => {
-      if (state.descaleStep >= 8) state.descaleDone = true;
-      else state.descaleStep = Math.min(8, state.descaleStep + 1);
+      nextDescaleStep(state);
       updateDescaleGuideUI();
     });
   }
   if (el.btnDescaleResetSteps) {
     el.btnDescaleResetSteps.addEventListener('click', () => {
-      state.descaleStep = 1;
-      state.descaleDone = false;
+      goToDescaleStep(state, 1);
       updateDescaleGuideUI();
     });
   }
   if (el.descaleSteps) {
     el.descaleSteps.forEach(stepEl => {
       stepEl.addEventListener('click', () => {
-        state.descaleStep = parseInt(stepEl.dataset.step, 10);
-        state.descaleDone = false;
+        goToDescaleStep(state, parseInt(stepEl.dataset.step, 10));
         updateDescaleGuideUI();
       });
     });
