@@ -1,5 +1,6 @@
 /* Maintenance view: dial cup sizes, descaling guide, emptying guide. */
 [data-view="maintenance"] { display: flex; flex-direction: column; gap: 16px; }
+.descale-card { scroll-margin-top: 99px; } /* clear of the sticky app bar */
 .maint-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .maint-card :is(h2, h3, p, ul, ol, dl, dd) { margin: 0; }
 .maint-card h3 { font-size: 0.875rem; font-weight: 500; }

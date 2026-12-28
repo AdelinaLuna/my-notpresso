@@ -40,6 +40,9 @@
         </m3e-app-bar>
         <!-- A full-width line: faults must stay readable at 360px, which the app bar subtitle cannot do. -->
         <p id="appStatus" role="status"></p>
+        <!-- Post-emptying lockout (src/ui/views/machine.js). Only #lockoutAnnounce is a live region: start, restore and end. -->
+        <p id="lockout" hidden><strong>Blocked after emptying:</strong> no brewing<span class="lockout-extra">, by button or Bluetooth,</span> for <strong class="lockout-time"></strong></p>
+        <p id="lockoutAnnounce" class="sr-only" role="status"></p>
       </header>
 
       <m3e-nav-rail id="navRail" mode="compact" aria-label="Primary"></m3e-nav-rail>

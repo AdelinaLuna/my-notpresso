@@ -260,6 +260,34 @@ export function classicUi(page, machine) {
       await expect(byId('selectWaterHardness')).toHaveValue(String(hardnessLevel));
     },
 
+    // Machine tab: diagnostics, fault history, rinse and the LED banner
+    async expectDiagnostics(expected) {
+      const ids = { serial: 'valSerial', firmware: 'valFirmware', slider: 'chipSliderState', pairing: 'chipPairingState', descale: 'valDescaleStatus' };
+      for (const [name, text] of Object.entries(expected)) await expect(byId(ids[name])).toHaveText(text);
+    },
+    async readFaultSlot(slot) {
+      await byId('selectErrorSlot').selectOption(String(slot));
+      await byId('btnReadErrorSlot').click();
+    },
+    async expectFaultRecord(text) {
+      await expect(byId('valFaultRecord')).toHaveText(text);
+    },
+    async startRinse() {
+      await byId('btnStartSystemRinse').click();
+    },
+    async expectRinseBadge(text) {
+      await expect(byId('badgeRinseStatus')).toHaveText(text);
+    },
+    async expectLedBanner(title, desc) {
+      await expect(byId('ledBannerTitle')).toBeVisible();
+      await expect(byId('ledBannerTitle')).toHaveText(title);
+      if (desc) await expect(byId('ledBannerDesc')).toHaveText(desc);
+    },
+    async openDescaleGuide() {
+      await byId('btnJumpToDescale').click();
+      await expect(byId('cardDescalingGuide').locator('h2')).toBeInViewport();
+    },
+
     // Post-emptying lockout banner
     async expectLockoutCountdown(pattern) {
       await expect(byId('emptyingLockoutBanner')).toBeVisible();

@@ -320,5 +320,8 @@ const emptyingCard = () => card('Emptying the System / Frost Protection',
   h('p', { class: 'maint-hint' }, 'Manual p. 16, step 3 says "To factory reset, turn temperature dial up to maximum" under Emptying the System. That is a typo in the manual: this procedure empties the system, it does not factory reset.'));
 
 export function mount(root, ctx) {
-  root.append(dialCard(ctx), descaleCard(ctx), emptyingCard());
+  const guide = descaleCard(ctx);
+  guide.classList.add('descale-card');
+  ctx.on('show-descale', () => guide.scrollIntoView({ block: 'start' })); // the LED banner's jump
+  root.append(dialCard(ctx), guide, emptyingCard());
 }

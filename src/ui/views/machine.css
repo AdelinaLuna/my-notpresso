@@ -1,1 +1,66 @@
-/* machine view styles. */
+/* Machine view, and the LED banner and lockout line shown on every tab. */
+[data-view="machine"] { display: flex; flex-direction: column; gap: 16px; }
+.machine-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.machine-card :is(h2, p, ol, dl, dd) { margin: 0; }
+.machine-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.machine-head h2 { margin: 0; }
+.machine-badge {
+  padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem;
+  background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
+}
+.machine-badge[data-level="ok"] { background: none; box-shadow: inset 0 0 0 1px var(--app-status-connected); color: var(--app-status-connected); }
+.machine-badge[data-level="low"], .machine-badge[data-level="empty"] { background: none; box-shadow: inset 0 0 0 1px var(--app-status-warning); color: var(--app-status-warning); }
+.stock-gauge[data-level="low"] { --m3e-progress-indicator-color: var(--app-status-warning); }
+.machine-hint { font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+.machine-card ol.machine-list { padding-inline-start: 24px; line-height: 1.6; }
+.machine-card m3e-form-field { width: 100%; }
+.machine-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.machine-row > * { flex: 1 1 200px; min-width: 0; }
+.machine-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.machine-actions m3e-button { flex: 1 1 auto; }
+.machine-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.machine-fields div { padding: 8px; border-radius: 8px; background: var(--md-sys-color-surface-container); }
+.machine-fields dt { font-size: 0.75rem; color: var(--md-sys-color-on-surface-variant); }
+.machine-fields dd { font-weight: 500; overflow-wrap: anywhere; }
+
+#ledBanner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; box-sizing: border-box; max-width: 840px; margin: 0 auto 16px;
+  padding: 10px 12px; line-height: 1.25rem; border-radius: 12px; border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container); --led: var(--app-status-connected);
+}
+#ledBanner[data-level="warn"] { --led: var(--app-status-warning); border-color: var(--led); }
+#ledBanner[data-level="err"] { --led: var(--md-sys-color-error); border-color: var(--led); }
+#ledBanner p { flex: 1 1 200px; min-width: 0; margin: 0; display: flex; flex-direction: column; font-size: 0.875rem; }
+.led-desc { font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+.led-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--led); }
+#ledBanner[data-blink] .led-dot { animation: led-blink 1s steps(2, jump-none) infinite; }
+@keyframes led-blink { to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { #ledBanner[data-blink] .led-dot { animation: none; } }
+
+/* In the sticky app bar, so it stays in view on every tab. */
+#lockout {
+  margin: 0; padding: 6px 16px; min-height: 1.25rem; font-size: 0.875rem; line-height: 1.25rem;
+  background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);
+}
+.lockout-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The line is 32px on a wide screen and 52px on a phone: move the sticky rail and the guide jump below it. */
+.shell:has(#lockout:not([hidden])) .descale-card { scroll-margin-top: 151px; }
+@media (min-width: 600px) {
+  .shell:has(#lockout:not([hidden])) #navRail { top: 123px; height: calc(100dvh - 123px); }
+  .shell:has(#lockout:not([hidden])) .descale-card { scroll-margin-top: 131px; }
+}
+@media (min-width: 600px) and (max-height: 500px) {
+  .shell:has(#lockout:not([hidden])) #navRail { top: 107px; height: calc(100dvh - 107px); }
+}
+
+/* Short screens (cover display): off the Machine tab the LED title is enough unless there is a fault. */
+@media (max-height: 500px) {
+  .lockout-extra { display: none; }
+  /* A select menu opens below its field and is not fitted to the screen: keep it on it, so it scrolls. */
+  m3e-option-panel { --m3e-option-panel-container-max-height: 150px; }
+  #ledBanner { padding: 6px 12px; margin-bottom: 8px; font-size: 0.8125rem; }
+  #ledBanner p { font-size: inherit; flex-basis: 140px; }
+  .shell:has(#lockout:not([hidden])) .descale-card { scroll-margin-top: 135px; }
+  .shell:has(#tab-machine[hidden]) #ledBanner:not([data-level="err"]) .led-desc { display: none; }
+}

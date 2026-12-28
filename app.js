@@ -7,15 +7,14 @@
  */
 
 import {
-  BLE_UUIDS, PRESET_DRINK_DEFAULTS,
-  bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
+  BLE_UUIDS, PRESET_DRINK_DEFAULTS
 } from './src/core/protocol.js';
 
 import { state, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, moveRecipe } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { decodeValue, parseCommandResponse, ledTelematics, rejectionBanner } from './src/core/telemetry.js';
-import { createMachineIo, clampCapsules, stepCapsules, stockDisplay, thresholdDisplay, pairingLabel, scheduleBadge } from './src/core/machine.js';
+import { createMachineIo, clampCapsules, stepCapsules, stockDisplay, thresholdDisplay, pairingLabel, scheduleBadge, scheduleNotice } from './src/core/machine.js';
 import { createEmptyingLockout } from './src/core/lockout.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP, INVALID_AUTH_KEY_MESSAGE } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
@@ -534,7 +533,8 @@ function handleRawCharacteristicBytes(uuid, bytes) {
 
   } else if (value.type === 'schedule') {
     el.badgeScheduleStatus.textContent = scheduleBadge(el.badgeScheduleStatus.textContent, value);
-    if (value.minutes !== null) showToast(`Scheduled brew active: ${value.minutes} min remaining`);
+    const notice = scheduleNotice(value);
+    if (notice) showToast(notice);
 
   } else if (value.type === 'user-settings') {
     if ([540, 1800, 7200, 28800].includes(value.standbySec)) {

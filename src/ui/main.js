@@ -44,6 +44,7 @@ const logsSheet = ctx.sheet('sheet-logs', 'BLE logs');
 for (const [name, view] of Object.entries({ brew, craft, saved, machine, maintenance })) {
   view.mount(document.querySelector(`[data-view="${name}"]`), ctx);
 }
+machine.mountAlerts(byId('appBar'), document.querySelector('main'), ctx);
 logs.mount(logsSheet.body, ctx);
 manual.mount(document.querySelector('m3e-theme'), ctx);
 settings.mount(settingsSheet.body, ctx);

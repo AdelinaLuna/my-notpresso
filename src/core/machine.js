@@ -41,6 +41,11 @@ export function pairingLabel(pairingState, stock = null) {
   return stock !== null && stock < 1023 ? `Auth OK • ${stock}` : 'Auth OK (2)';
 }
 
+/** What to announce for a decoded value, or null. */
+export const scheduleNotice = (value) => (value.type === 'schedule' && value.minutes !== null
+  ? `Scheduled brew active: ${value.minutes} min remaining`
+  : null);
+
 /** The scheduled-timer readout after a decoded 'status' or 'schedule' value. */
 export function scheduleBadge(badge, value) {
   if (value.type === 'schedule') return value.minutes === null ? 'No Timer' : `In ${value.minutes}m (0x0${value.typeCode})`;
