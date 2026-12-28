@@ -74,7 +74,8 @@ def extract_machines_from_sqlite_bytes(db_bytes: bytes) -> List[Dict[str, str]]:
             if "machine" not in table.lower():
                 continue
             try:
-                cur.execute(f"SELECT * FROM {table}")
+                safe_table = table.replace('"', '""')
+                cur.execute(f'SELECT * FROM "{safe_table}"')
                 rows = cur.fetchall()
                 for row in rows:
                     row_dict = {k: str(row[k]) for k in row.keys() if row[k] is not None}
