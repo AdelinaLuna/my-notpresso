@@ -382,7 +382,11 @@ def main() -> int:
         return 1
 
     env_path = Path(args.save_env) if args.save_env else None
-    return process_file(Path(args.file), env_path)
+    try:
+        return process_file(Path(args.file), env_path)
+    except Exception as exc:
+        print(f"[!] Error: {_printable(str(exc))}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

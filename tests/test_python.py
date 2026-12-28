@@ -214,6 +214,31 @@ class TestExtractAuthKey(unittest.TestCase):
             eak.parse_android_backup_ab(b"ANDROID BACKUP\n5\n1\nAES\x1b[2J\npayload")
         self.assertNotIn("\x1b", str(ctx.exception))
 
+    def test_main_sanitizes_uncaught_error_from_crafted_schema(self):
+        import contextlib
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+            db_path = Path(tf.name)
+        try:
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE t (x)")
+            conn.execute("PRAGMA writable_schema=ON")
+            conn.execute(
+                "UPDATE sqlite_master SET name=?, sql=? WHERE name='t'",
+                ("bad\x1b[2Jname", "CREATE TABLE \x1b[2Jbad (("),
+            )
+            conn.commit()
+            conn.close()
+            err = io.StringIO()
+            with patch.object(sys, "argv", ["extract_auth_key.py", str(db_path)]), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = eak.main()
+        finally:
+            db_path.unlink(missing_ok=True)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("\x1b", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
