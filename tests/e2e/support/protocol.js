@@ -6,6 +6,9 @@ export function b(spaced) {
   return spaced.replace(/\s+/g, '').toLowerCase();
 }
 
+/** Programmed-command write (06aa3a42) from a spaced hex literal, e.g. cmd('03 06 01 02'). */
+export const cmd = (spaced) => ({ c: '3a42', hex: b(spaced) });
+
 function hexOf(u8) {
   return Array.from(u8, (x) => x.toString(16).padStart(2, '0')).join('');
 }

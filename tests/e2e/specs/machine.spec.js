@@ -1,8 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openApp } from '../support/app.js';
-import { b } from '../support/protocol.js';
-
-const cmd = (spaced) => ({ c: '3a42', hex: b(spaced) });
+import { b, cmd } from '../support/protocol.js';
 
 test('scheduled espresso writes the timer, reads it back, and cancel clears it', async ({ page }) => {
   const { ui, machine } = await openApp(page);

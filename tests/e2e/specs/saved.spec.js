@@ -1,8 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openApp } from '../support/app.js';
-import { b } from '../support/protocol.js';
-
-const cmd = (spaced) => ({ c: '3a42', hex: b(spaced) });
+import { cmd } from '../support/protocol.js';
 
 async function saveSplitRecipe(ui, name) {
   await ui.goTab('custom');

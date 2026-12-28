@@ -1,9 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openApp } from '../support/app.js';
-import { b } from '../support/protocol.js';
-
-const CMD = '3a42';
-const cmd = (spaced) => ({ c: CMD, hex: b(spaced) });
+import { cmd } from '../support/protocol.js';
 
 test('espresso preset writes the programmed brew and closes the sheet on Ready', async ({ page }) => {
   const { ui, machine } = await openApp(page);
