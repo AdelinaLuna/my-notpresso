@@ -173,6 +173,7 @@ const state = {
   machineDialVolumes: { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 },
   lastCupTargetIdx: null,
   lastTelematicsTitle: null,
+  emptyingLockoutUntil: 0,
   serialNumber: '--',
   firmwareVersion: '--',
 
@@ -201,6 +202,9 @@ const el = {
   ledBannerTitle: document.getElementById('ledBannerTitle'),
   ledBannerDesc: document.getElementById('ledBannerDesc'),
   btnJumpToDescale: document.getElementById('btnJumpToDescale'),
+  emptyingLockoutBanner: document.getElementById('emptyingLockoutBanner'),
+  emptyingLockoutCountdown: document.getElementById('emptyingLockoutCountdown'),
+  emptyingLockoutAnnounce: document.getElementById('emptyingLockoutAnnounce'),
 
   navTabs: document.querySelectorAll('.nav-tab'),
   tabPanes: document.querySelectorAll('.tab-pane'),
@@ -1178,6 +1182,7 @@ function handleRawCharacteristicBytes(uuid, bytes) {
     state.descalingNeeded = descalingNeeded;
     state.errorPresent = errorPresent;
     state.capsuleStockLow = capsuleStockLow;
+    if (prevState === 7 && stateCode === 9) startEmptyingLockout();
 
     let schedActive = false;
     if (bytes.length >= 4) {
@@ -1253,16 +1258,7 @@ function handleRawCharacteristicBytes(uuid, bytes) {
     const isOpen = bytes[0] === 0x00;
     state.sliderOpen = isOpen;
     el.chipSliderState.textContent = isOpen ? 'Open' : 'Closed';
-    updateLedTelematicsBanner({
-      stateCode: state.machineState,
-      descalingNeeded: state.descalingNeeded,
-      waterTankEmpty: state.waterTankEmpty,
-      capsuleContainerFull: state.capsuleContainerFull,
-      sliderOpen: state.sliderOpen,
-      capsuleStockLow: state.capsuleStockLow,
-      errorPresent: state.errorPresent,
-      obstacleDetected: state.obstacleDetected
-    });
+    refreshLedTelematicsBanner();
     updateDescaleGuideUI();
     const stateLabel = (MACHINE_STATES[state.machineState] || {}).label || `State ${state.machineState}`;
     log(`[06aa3a22 Slider] ${isOpen ? 'OPEN' : 'CLOSED'} (${bytesToHex(bytes)}) | lid=${isOpen ? 'OPEN' : 'CLOSED'}, state=${stateLabel}`, 'rx');
@@ -3151,7 +3147,7 @@ const WATER_HARDNESS_INFO = {
   4: { label: 'Level 4: Very Hard (>38 °fH / >21 °dH)', cups: 1000 }
 };
 
-function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, capsuleContainerFull, sliderOpen, capsuleStockLow, errorPresent, obstacleDetected }) {
+function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, capsuleContainerFull, sliderOpen, capsuleStockLow, errorPresent, obstacleDetected, lockoutActive }) {
   if (stateCode === 8 || errorPresent || obstacleDetected) {
     return {
       level: 'err', blink: true, showDescale: !!descalingNeeded,
@@ -3243,6 +3239,13 @@ function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, cap
       desc: 'Purging internal circuit (machine remains locked 10 min after emptying).'
     };
   }
+  if (stateCode === 9 && lockoutActive) {
+    return {
+      level: 'warn', blink: false, showDescale: !!descalingNeeded,
+      title: 'Emptying Lockout Active — Machine Blocked',
+      desc: 'Hardware blocks brewing for 10 minutes after emptying. Wait for the countdown to end.'
+    };
+  }
   if (stateCode === 9) {
     return {
       level: 'ok', blink: false, showDescale: !!descalingNeeded,
@@ -3257,9 +3260,22 @@ function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, cap
   };
 }
 
+function refreshLedTelematicsBanner() {
+  updateLedTelematicsBanner({
+    stateCode: state.machineState,
+    descalingNeeded: state.descalingNeeded,
+    waterTankEmpty: state.waterTankEmpty,
+    capsuleContainerFull: state.capsuleContainerFull,
+    sliderOpen: state.sliderOpen,
+    capsuleStockLow: state.capsuleStockLow,
+    errorPresent: state.errorPresent,
+    obstacleDetected: state.obstacleDetected
+  });
+}
+
 function updateLedTelematicsBanner(statusObj) {
   if (!el.ledTelematicsBanner) return;
-  const info = describeLedTelematics(statusObj);
+  const info = describeLedTelematics({ ...statusObj, lockoutActive: isEmptyingLockoutActive() });
   el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn', 'led-state-err');
   if (info.level === 'warn') el.ledTelematicsBanner.classList.add('led-state-warn');
   if (info.level === 'err') el.ledTelematicsBanner.classList.add('led-state-err');
@@ -3272,6 +3288,63 @@ function updateLedTelematicsBanner(statusObj) {
     state.lastTelematicsTitle = info.title;
     log(`[Telematics] ${info.title} (${info.level}): ${info.desc}`, info.level === 'err' ? 'err' : (info.level === 'warn' ? 'warn' : 'info'));
   }
+}
+
+// Post-emptying hardware lockout (manual p. 16): UI warning only, no BLE writes or button changes.
+const EMPTYING_LOCKOUT_MS = 10 * 60 * 1000;
+const EMPTYING_LOCKOUT_STORAGE_KEY = 'notpresso_emptying_lockout_until';
+let emptyingLockoutTimer = null;
+
+function isEmptyingLockoutActive() {
+  return state.emptyingLockoutUntil > Date.now();
+}
+
+function startEmptyingLockout() {
+  state.emptyingLockoutUntil = Date.now() + EMPTYING_LOCKOUT_MS;
+  try { localStorage.setItem(EMPTYING_LOCKOUT_STORAGE_KEY, String(state.emptyingLockoutUntil)); } catch (_) {}
+  log('[Lockout] Emptying complete: machine blocked for 10 min', 'warn');
+  el.emptyingLockoutAnnounce.textContent = 'Machine blocked for 10 minutes after emptying. Brewing unavailable until the timer ends.';
+  startEmptyingLockoutTicker();
+}
+
+function loadEmptyingLockout() {
+  let raw = null;
+  try { raw = localStorage.getItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+  if (raw === null) return;
+  const until = Number(raw);
+  const remainingMs = until - Date.now();
+  if (!Number.isFinite(until) || remainingMs <= 0 || remainingMs > EMPTYING_LOCKOUT_MS) {
+    try { localStorage.removeItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+    return;
+  }
+  state.emptyingLockoutUntil = until;
+  startEmptyingLockoutTicker();
+}
+
+function startEmptyingLockoutTicker() {
+  if (emptyingLockoutTimer) clearInterval(emptyingLockoutTimer);
+  emptyingLockoutTimer = setInterval(tickEmptyingLockout, 1000);
+  tickEmptyingLockout();
+}
+
+function tickEmptyingLockout() {
+  const remainingMs = state.emptyingLockoutUntil - Date.now();
+  if (remainingMs > 0) {
+    const totalSec = Math.ceil(remainingMs / 1000);
+    const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+    const ss = String(totalSec % 60).padStart(2, '0');
+    el.emptyingLockoutCountdown.textContent = `${mm}:${ss}`;
+    el.emptyingLockoutBanner.classList.remove('hidden');
+    return;
+  }
+  clearInterval(emptyingLockoutTimer);
+  emptyingLockoutTimer = null;
+  state.emptyingLockoutUntil = 0;
+  try { localStorage.removeItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+  el.emptyingLockoutBanner.classList.add('hidden');
+  el.emptyingLockoutAnnounce.textContent = 'Emptying lockout ended. Brewing available again.';
+  log('[Lockout] Emptying lockout ended', 'info');
+  if (state.isConnected) refreshLedTelematicsBanner(); // disconnect hides the LED banner; do not reveal it
 }
 
 const DESCALE_STEPS_DATA = {
@@ -4347,6 +4420,7 @@ window.addEventListener('DOMContentLoaded', () => {
   updateCupRangeHint();
   syncDialProfileChipUI();
   updateDescaleGuideUI();
+  loadEmptyingLockout();
   registerServiceWorker();
   log(`Notpresso Expert v${APP_VERSION} initialized (AuthKey: ${getStoredAuthKey()}).`, 'info');
 });
