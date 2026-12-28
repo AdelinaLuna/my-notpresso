@@ -2304,6 +2304,30 @@ test('Feature [#43]: the shared dial slot limits match the Classic selector', as
   assert.deepEqual(DIAL_SLOTS.map(({ min, max }) => ({ min, max })), classic);
 });
 
+test('Feature [#41]: rename, delete and restore keep the saved-data shape', async () => {
+  const load = (name) => import(pathToFileURL(path.join(ROOT_DIR, 'src/core', name)).href);
+  const { renameRecipe, deleteRecipe, restoreCuratedRecipes } = await load('drinks.js');
+  const { DEFAULT_FAVORITE_RECIPES } = await load('store.js');
+  const curated = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
+  const state = { savedRecipes: JSON.parse(JSON.stringify(curated)), recipeTempOverrides: { [curated[0].id]: 1, [curated[1].id]: 0 } };
+
+  assert.equal(renameRecipe(state, 0, '   '), null, 'an empty name is refused');
+  assert.equal(renameRecipe(state, 99, 'Nope'), null);
+  assert.equal(renameRecipe(state, 0, '  Tea  '), 'Tea');
+  assert.deepEqual(state.savedRecipes[0], { ...curated[0], name: 'Tea' });
+
+  assert.equal(deleteRecipe(state, -1), null, 'a recipe that is gone deletes nothing');
+  assert.equal(deleteRecipe(state, 0).id, curated[0].id);
+  assert.deepEqual(state.savedRecipes, curated.slice(1));
+  assert.deepEqual(state.recipeTempOverrides, { [curated[1].id]: 0 });
+
+  restoreCuratedRecipes(state);
+  assert.deepEqual(state.savedRecipes, curated);
+  assert.deepEqual(state.recipeTempOverrides, {});
+  state.savedRecipes[0].name = 'changed';
+  assert.equal(DEFAULT_FAVORITE_RECIPES[0].name, curated[0].name, 'the library is a copy');
+});
+
 // Brew workflow tests live in their own file, so parallel view work does not collide here.
 (await import('./test_brew.js')).default(test, createAppHarness);
 

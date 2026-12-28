@@ -11,7 +11,7 @@ import {
   bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
-import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout, moveRecipe } from './src/core/store.js';
+import { state, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout, moveRecipe } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
@@ -23,7 +23,7 @@ import { createBrew } from './src/core/brew.js';
 import {
   TEMP_MODES, getTempLabel, getShortTempLabel, formatMmSs, snapCoffeeVolume, snapWaterVolume, isTwoStagePreset,
   resetPresetTweak, presetVolumeLabel, presetSubtitle, presetActionText, getRecipeTempKey, effectiveRecipeTempMode,
-  recipeTotalMl, recipeDetailText
+  recipeTotalMl, recipeDetailText, renameRecipe, deleteRecipe, restoreCuratedRecipes
 } from './src/core/drinks.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
@@ -1055,8 +1055,7 @@ function bindSavedRecipeCardActions(container) {
       const idx = parseInt(delBtn.dataset.idx, 10);
       const r = state.savedRecipes[idx];
       if (r && confirm(`Delete "${r.name}" from library?`)) {
-        delete state.recipeTempOverrides[getRecipeTempKey(r, idx)];
-        state.savedRecipes.splice(idx, 1);
+        deleteRecipe(state, idx);
         persistSavedRecipes();
         renderLibrary();
         renderFavoritesOnHome();
@@ -1315,13 +1314,11 @@ function closeRenameModal() {
 
 function saveRename() {
   if (state.renamingRecipeIndex === null) return;
-  const newName = el.inputRenameName.value.trim();
+  const newName = renameRecipe(state, state.renamingRecipeIndex, el.inputRenameName.value);
   if (!newName) {
     showToast('Please enter a recipe name');
     return;
   }
-  const r = state.savedRecipes[state.renamingRecipeIndex];
-  r.name = newName;
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
@@ -1503,8 +1500,7 @@ function saveCurrentBloomRecipe() {
 
 function restoreCuratedFavorites() {
   if (confirm('Restore the official Nespresso app favorites + multi-stage cycles to your library?')) {
-    state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
-    state.recipeTempOverrides = {};
+    restoreCuratedRecipes(state);
     persistSavedRecipes();
     renderLibrary();
     renderFavoritesOnHome();

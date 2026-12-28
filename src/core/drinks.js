@@ -1,7 +1,8 @@
-// Preset and saved-recipe rules both UIs share: labels, volume limits, temperature picks and detail texts.
+// Preset and saved-recipe rules both UIs share: labels, volume limits, temperature picks, detail texts and library edits.
 // Pure: no DOM, no storage, no I/O.
 
 import { PRESET_DRINK_DEFAULTS } from './protocol.js';
+import { DEFAULT_FAVORITE_RECIPES } from './store.js';
 import { DIAL_PROFILE_FACTORY } from './session.js';
 
 export const TEMP_MODES = {
@@ -122,6 +123,31 @@ export function effectiveRecipeTempMode(state, recipe, fallbackIdx = '') {
   if (ov === 0 || ov === 1 || ov === 2) return ov;
   if (ov === 'split' && recipe.splitTemp) return 'split';
   return recipe.splitTemp ? 'split' : (recipe.temp !== undefined ? recipe.temp : 0);
+}
+
+// The library edits below change state only; the caller confirms, persists and renders.
+
+/** Returns the trimmed name, or null when it is empty or there is no such recipe. */
+export function renameRecipe(state, idx, rawName) {
+  const recipe = state.savedRecipes[idx];
+  const name = rawName.trim();
+  if (!recipe || !name) return null;
+  recipe.name = name;
+  return name;
+}
+
+/** Returns the removed recipe, or null when there is no such recipe. */
+export function deleteRecipe(state, idx) {
+  const recipe = state.savedRecipes[idx];
+  if (!recipe) return null;
+  delete state.recipeTempOverrides[getRecipeTempKey(recipe, idx)];
+  state.savedRecipes.splice(idx, 1);
+  return recipe;
+}
+
+export function restoreCuratedRecipes(state) {
+  state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
+  state.recipeTempOverrides = {};
 }
 
 export function recipeTotalMl(recipe) {
