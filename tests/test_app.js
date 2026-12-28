@@ -1860,6 +1860,34 @@ test('Feature [#17]: garbage, expired, or >10 min stored values are ignored and 
   }
 });
 
+test('Feature [#17]: disconnect during 7 then a later 9 after reconnect does not start a lockout', () => {
+  const h = createAppHarness();
+  h.getState().isConnected = true;
+  sendMachineState(h, 7);
+  h.ctx.onDisconnected();
+  assert.equal(h.getState().machineState, 2, 'stale STEAM_OUT cleared on disconnect');
+  sendMachineState(h, 9);
+  assert.equal(h.storage.has(LOCKOUT_KEY), false);
+  assert.equal(h.getState().emptyingLockoutUntil, 0);
+});
+
+test('Feature [#17]: lockout overrides tank/slider text in state 9 but not busy state 7', () => {
+  const h = createAppHarness();
+  const el = h.getEl();
+  sendMachineState(h, 7);
+  sendMachineState(h, 9);
+  h.getState().waterTankEmpty = true;
+  h.ctx.refreshLedTelematicsBanner();
+  assert.match(el.ledBannerTitle.textContent, /Emptying Lockout Active/);
+  sendMachineState(h, 7);
+  assert.match(el.ledBannerTitle.textContent, /Steaming Out/);
+});
+
+test('Feature [#17]: lockout restored on reload announces the blocked state to screen readers', () => {
+  const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: String(Date.now() + 120000) } });
+  assert.match(h.getEl().emptyingLockoutAnnounce.textContent, /10 minutes/);
+});
+
 test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide with required copy', () => {
   const descaleIdx = INDEX_HTML.indexOf('id="cardDescalingGuide"');
   const emptyIdx = INDEX_HTML.indexOf('id="cardEmptyingSystem"');

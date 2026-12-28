@@ -1427,6 +1427,7 @@ function onDisconnected() {
   state.activeWorkflow = null;
   state.pendingStage2Split = null;
   state.lastTelematicsTitle = null;
+  if (state.machineState === 7) state.machineState = 2; // stale STEAM_OUT must not pair with a later 9 into a false lockout
   clearInterval(state.brewInterval);
   clearInterval(state.soakInterval);
   dismissPostBrewModal();
@@ -3164,6 +3165,13 @@ function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, cap
       desc: 'Machine overheating or below 0°C — wait a few minutes to stabilize.'
     };
   }
+  if (lockoutActive && !(MACHINE_STATES[stateCode] || {}).isBusy) {
+    return {
+      level: 'warn', blink: false, showDescale: !!descalingNeeded,
+      title: 'Emptying Lockout Active — Machine Blocked',
+      desc: 'Hardware blocks brewing for 10 minutes after emptying. Wait for the countdown to end.'
+    };
+  }
   if (stateCode === 6) {
     return {
       level: 'warn', blink: true, showDescale: true,
@@ -3239,13 +3247,6 @@ function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, cap
       desc: 'Purging internal circuit (machine remains locked 10 min after emptying).'
     };
   }
-  if (stateCode === 9 && lockoutActive) {
-    return {
-      level: 'warn', blink: false, showDescale: !!descalingNeeded,
-      title: 'Emptying Lockout Active — Machine Blocked',
-      desc: 'Hardware blocks brewing for 10 minutes after emptying. Wait for the countdown to end.'
-    };
-  }
   if (stateCode === 9) {
     return {
       level: 'ok', blink: false, showDescale: !!descalingNeeded,
@@ -3318,6 +3319,7 @@ function loadEmptyingLockout() {
     return;
   }
   state.emptyingLockoutUntil = until;
+  el.emptyingLockoutAnnounce.textContent = 'Machine blocked for 10 minutes after emptying. Brewing unavailable until the timer ends.';
   startEmptyingLockoutTicker();
 }
 
