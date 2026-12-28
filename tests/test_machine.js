@@ -157,6 +157,28 @@ export default function register(test, createAppHarness) {
     assert.equal(r.el.valStockCounter.textContent, 'Disabled');
   });
 
+  test('Machine [#42]: the stock step chips change the typed count, else the stored one, within 0..1000', async () => {
+    const h = createAppHarness({ skipBoot: true });
+    const chips = ['-10', '10', '50'].map((delta) => {
+      const chip = h.doc.createElement('button');
+      chip.dataset.stockDelta = delta;
+      return chip;
+    });
+    h.rootGroups.set('.stock-step-chip', chips);
+    h.eval('initListeners()');
+    const input = h.getEl().inputStockCount;
+    const press = async (i, typed) => {
+      input.value = typed;
+      await chips[i].dispatchEvent('click');
+      return input.value;
+    };
+    assert.equal(await press(0, '5'), '0');
+    assert.equal(await press(2, '980'), '1000');
+    assert.equal(await press(1, ''), '10');
+    h.getState().capsuleStock = 30;
+    assert.equal(await press(1, ''), '40');
+  });
+
   test('Machine [#42]: stock gauge width and level follow the count and the threshold', () => {
     const r = rig();
     const gauge = () => [r.el.stockGaugeFill.style.width, r.el.stockGaugeFill.className, r.el.badgeStockStatus.textContent];

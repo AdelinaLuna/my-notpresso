@@ -15,7 +15,7 @@ import { state, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writ
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { decodeValue, parseCommandResponse, ledTelematics, rejectionBanner } from './src/core/telemetry.js';
-import { createMachineIo, clampCapsules, stockDisplay, thresholdDisplay, pairingLabel, scheduleBadge } from './src/core/machine.js';
+import { createMachineIo, clampCapsules, stepCapsules, stockDisplay, thresholdDisplay, pairingLabel, scheduleBadge } from './src/core/machine.js';
 import { createEmptyingLockout } from './src/core/lockout.js';
 import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP, INVALID_AUTH_KEY_MESSAGE } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
@@ -1945,10 +1945,7 @@ function initListeners() {
   document.querySelectorAll('.stock-step-chip').forEach(btn => {
     btn.addEventListener('click', () => {
       if (!el.inputStockCount) return;
-      const cur = parseInt(el.inputStockCount.value, 10);
-      const base = Number.isNaN(cur) ? (state.capsuleStock || 0) : cur;
-      const next = Math.max(0, Math.min(1000, base + parseInt(btn.dataset.stockDelta, 10)));
-      el.inputStockCount.value = String(next);
+      el.inputStockCount.value = String(stepCapsules(el.inputStockCount.value, state.capsuleStock, parseInt(btn.dataset.stockDelta, 10)));
     });
   });
   if (el.btnReadStockThreshold) el.btnReadStockThreshold.addEventListener('click', readStockThreshold);

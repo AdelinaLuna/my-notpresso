@@ -9,6 +9,12 @@ export function clampCapsules(text, fallback) {
   return Math.max(0, Math.min(1000, Number.isNaN(parsed) ? fallback : parsed));
 }
 
+/** The -10/+10/+50 buttons: from the typed count, else the machine's. */
+export function stepCapsules(text, stored, delta) {
+  const typed = parseInt(text, 10);
+  return Math.max(0, Math.min(1000, (Number.isNaN(typed) ? (stored || 0) : typed) + delta));
+}
+
 // level: '' (tracking off), 'empty', 'low' or 'ok'.
 export function stockDisplay(state) {
   const count = state.capsuleStock;
