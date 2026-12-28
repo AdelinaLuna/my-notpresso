@@ -13,6 +13,8 @@
     h1 { font-size: 1.25rem; }
     h2 { font-size: 1rem; }
     m3e-slider { width: 100%; }
+    /* Reserve the bottom browser toolbar (assumed 56px, not measured on device) plus any safe area, so the sheet's content height includes it. */
+    m3e-bottom-sheet { --m3e-bottom-sheet-padding-block: calc(56px + env(safe-area-inset-bottom, 0px)); }
   </style>
 </head>
 <body>
