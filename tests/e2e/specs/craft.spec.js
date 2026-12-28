@@ -62,9 +62,14 @@ test('steppers and quick volumes follow the machine limits and dial sizes', asyn
   await ui.stepCustom('coffee', 'more');
   await ui.stepCustom('water', 'more');
   await ui.expectCustomAmounts(15, 25);
-  await ui.arrowDownCustom('coffee'); // 14 and 24 ml are not amounts the machine takes
-  await ui.arrowDownCustom('water');
+  await ui.pressCustomSlider('coffee', 'ArrowLeft'); // 14 and 24 ml are not amounts the machine takes
+  await ui.pressCustomSlider('water', 'ArrowLeft');
   await ui.expectCustomAmounts(15, 25);
+  await ui.pressCustomSlider('coffee', 'ArrowRight');
+  await ui.pressCustomSlider('water', 'ArrowRight');
+  await ui.expectCustomAmounts(16, 26);
+  await ui.pressCustomSlider('coffee', 'ArrowLeft');
+  await ui.pressCustomSlider('water', 'ArrowLeft');
   await ui.stepCustom('coffee', 'less');
   await ui.stepCustom('water', 'less');
   await ui.expectCustomAmounts(0, 0);
@@ -166,6 +171,28 @@ test('the builder refuses an empty cup and a disconnected machine', async ({ pag
   await ui.brewCustom();
   await ui.expectToast('Set at least Coffee or Water volume above 0 ml!');
   expect(await machine.writes()).toEqual([]);
+});
+
+test('New recipe in the library drops the entry being edited', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.editFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.goTab('brew');
+  await ui.editFavorite('Espresso Medium Americano');
+  await ui.goTab('saved');
+  await ui.craftNewRecipe();
+  await ui.expectUpdateOffered(false);
+  await ui.expectCustomName('');
+
+  await ui.goTab('brew');
+  await ui.editFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.goTab('saved');
+  await ui.craftNewRecipe();
+  const before = await saved(page);
+  await ui.goTab('bloom');
+  await ui.saveCycle('bloom', 'Second bloom');
+  const after = await saved(page);
+  expect(after).toHaveLength(before.length + 1);
+  expect(after.slice(1)).toEqual(before);
 });
 
 // New UI only: Classic has one cycle form, so there is no second card to overwrite from.

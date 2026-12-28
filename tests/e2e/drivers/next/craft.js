@@ -10,15 +10,10 @@ export function craft(page) {
   const name = builder.getByLabel('Recipe name');
 
   return {
-    // As a user reaches any amount: 0, then + to the minimum, then the arrow keys.
+    // Amounts that have a quick-volume chip.
     async setCustomAmounts(coffeeMl, waterMl) {
-      for (const [kind, ml, min, step] of [['coffee', coffeeMl, 15, 1], ['water', waterMl, 25, 1]]) {
-        await stage(kind).locator('.craft-chip[data-ml="0"]').click();
-        if (!ml) continue;
-        await stage(kind).locator('.craft-more').click();
-        await thumb(kind).focus();
-        for (let at = min; at < ml; at += step) await thumb(kind).press('ArrowRight');
-      }
+      await stage('coffee').locator(`.craft-chip[data-ml="${coffeeMl}"]`).click();
+      await stage('water').locator(`.craft-chip[data-ml="${waterMl}"]`).click();
     },
     async saveCustom(text) {
       await name.fill(text);
@@ -48,9 +43,9 @@ export function craft(page) {
     async stepCustom(kind, direction) {
       await stage(kind).locator(`.craft-${direction}`).click();
     },
-    async arrowDownCustom(kind) {
+    async pressCustomSlider(kind, key) {
       await thumb(kind).focus();
-      await thumb(kind).press('ArrowLeft');
+      await thumb(kind).press(key);
     },
     async quickVolume(kind, ml) {
       await stage(kind).locator(`.craft-chip[data-ml="${ml}"]`).click();

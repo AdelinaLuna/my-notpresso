@@ -206,7 +206,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
       h('m3e-chip-set', { 'aria-label': `${title} quick pause times` },
         ...WAIT_CHIPS.map(([sec, text]) => chip({ 'data-sec': sec }, () => change({ waitSec: sec }), text))),
       h('p', { class: 'craft-hint' }, 'Paused by an empty water tank, the machine holds the capsule clamped for up to 300 seconds (5 minutes).')),
-    ...field('Phase 2: extraction (15–130 ml)', 'phase2Ml'),
+    ...field('Phase 2: extract (15–130 ml)', 'phase2Ml'),
     h('span', { class: 'craft-label' }, 'Temperature'),
     temps,
     extra,
@@ -214,6 +214,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
     button('Start water-pause soak', 'craft-pause', () => ctx.brew.waterPauseSoak(...args()), 'filled'),
     button('Run 2-stage macro', 'craft-macro', () => ctx.brew.bloom(...args())),
     button('Save cycle to library', 'craft-save', save));
+  ctx.on('new-recipe', () => { editingId = null; }); // "New recipe" in Saved: the next save adds one
   sync();
 
   return {

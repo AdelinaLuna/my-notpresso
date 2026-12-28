@@ -146,8 +146,8 @@ export function classicUi(page, machine) {
       const delta = (kind === 'coffee' ? 1 : 5) * (direction === 'more' ? 1 : -1);
       await page.locator(`.btn-step[data-target="${kind}"][data-delta="${delta}"]`).click();
     },
-    async arrowDownCustom(kind) {
-      await byId(kind === 'coffee' ? 'sliderCoffeeMl' : 'sliderWaterMl').press('ArrowLeft');
+    async pressCustomSlider(kind, key) {
+      await byId(kind === 'coffee' ? 'sliderCoffeeMl' : 'sliderWaterMl').press(key);
     },
     async quickVolume(kind, ml) {
       await page.locator(`#tab-custom .chip-btn[data-${kind}="${ml}"]`).click();
