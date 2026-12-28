@@ -138,6 +138,11 @@ test('last bottom sheet item clears a browser toolbar over the bottom of the vie
   });
   await page.locator('m3e-bottom-sheet-trigger').click();
   await expect(page.locator('m3e-bottom-sheet').first()).toHaveJSProperty('open', true);
+  // The sheet slides up from the bottom edge; measure only after the open transition ends.
+  await page.locator('m3e-bottom-sheet').first().evaluate(async (sheet) => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await Promise.allSettled(sheet.getAnimations().map((a) => a.finished));
+  });
   // Short screens cap the sheet at half the viewport, so the body scrolls: scroll it to the end first.
   await page.locator('m3e-bottom-sheet').first().evaluate((sheet) => { sheet.shadowRoot.querySelector('.body').scrollTop = 1e6; });
   const clean = page.locator('m3e-list-action', { hasText: 'Clean' });
