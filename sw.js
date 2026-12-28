@@ -29,8 +29,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Leave /next/ to the network so this SW never serves the classic page there.
-  if (new URL(event.request.url).pathname.startsWith(new URL('./next/', self.registration.scope).pathname)) return;
+  // Leave /next and /next/… to the network so this SW never serves the classic page there.
+  const pathname = new URL(event.request.url).pathname;
+  const nextPath = new URL('./next', self.registration.scope).pathname;
+  if (pathname === nextPath || pathname.startsWith(`${nextPath}/`)) return;
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((response) => {
       return response || fetch(event.request).catch(() => {

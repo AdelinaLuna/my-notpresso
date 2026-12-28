@@ -868,6 +868,11 @@ test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch pass
   assert.equal(responded, false, '/next/ navigation must not be answered from the classic cache');
   swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/app.js', mode: 'no-cors' }, respondWith: () => { responded = true; } });
   assert.equal(responded, false, '/next/ assets must not be answered from the classic cache');
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next', mode: 'navigate' }, respondWith: () => { responded = true; } });
+  assert.equal(responded, false, '/next without trailing slash must not be answered from the classic cache');
+  responded = false;
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/nextfoo', mode: 'navigate' }, respondWith: () => { responded = true; } });
+  assert.equal(responded, true, '/nextfoo is not under /next/ and keeps the classic fetch path');
 });
 
 test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpresso-next-* caches', async () => {
