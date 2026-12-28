@@ -109,13 +109,14 @@ class TestExtractAuthKey(unittest.TestCase):
         with self.assertRaises(ValueError):
             eak.pairing_key_to_wire_hex("deadbeef")
 
-    def _build_mock_sqlite_bytes(self, pairing_key: str) -> bytes:
+    def _build_mock_sqlite_bytes(self, pairing_key: str, table: str = "MyMachines") -> bytes:
+        quoted = '"' + table.replace('"', '""') + '"'
         conn = sqlite3.connect(":memory:")
         conn.execute(
-            "CREATE TABLE MyMachines (machine_id TEXT, user_friendly_name TEXT, pairing_key TEXT)"
+            f"CREATE TABLE {quoted} (machine_id TEXT, user_friendly_name TEXT, pairing_key TEXT)"
         )
         conn.execute(
-            "INSERT INTO MyMachines VALUES (?, ?, ?)",
+            f"INSERT INTO {quoted} VALUES (?, ?, ?)",
             ("1", "Expert EN350", pairing_key),
         )
         conn.commit()
@@ -133,6 +134,14 @@ class TestExtractAuthKey(unittest.TestCase):
             return tmp_path.read_bytes()
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    def test_extract_machines_quotes_table_names_with_quotes_and_spaces(self):
+        db_bytes = self._build_mock_sqlite_bytes(
+            "a1b2c3d4e5f6071899aabbccddeeff00", table='My "Machine" list'
+        )
+        machines = eak.extract_machines_from_sqlite_bytes(db_bytes)
+        self.assertEqual(len(machines), 1)
+        self.assertEqual(machines[0]["ble_auth_key"], "8a1b2c3d4e5f6071")
 
     def test_extract_machines_from_sqlite_and_android_backup(self):
         db_bytes = self._build_mock_sqlite_bytes("a1b2c3d4e5f6071899aabbccddeeff00")
