@@ -136,6 +136,7 @@ This project stands on the shoulders of several excellent open-source projects a
 
 * **App icon:** the cup glyph is `free_breakfast` from [Google Material Icons](https://github.com/google/material-design-icons) (Apache License 2.0). The white-cup-on-teal look is inspired by the icon of the [Caffeine](https://play.google.com/store/apps/details?id=moe.zhs.caffeine) app (`moe.zhs.caffeine`); its artwork is not copied into this repository.
 * **`@m3e/web` 2.17.0:** the Material 3 Expressive components in `vendor/m3e/all.min.js` (MIT, `vendor/m3e/LICENSE`) by matraic. Pinned from the npm registry, file SRI `sha384-RWtU8vNCeTyhJgxjgEocyPuFX6J2UCC2d+SmOzR5+VOpN8JCJzVoVi0FdI5aNHws`, package integrity `sha512-8fp3CrGWJ/FNnrO7ICjSHyq0NqTJTe9VXStITSc59hiavkbpxwijMOLTTSOEx0JtCK3eIxZBGbnHlsgpxYH3tQ==`. Its icons are derived from Material Symbols (Apache License 2.0, `vendor/m3e/LICENSE-APACHE`, `vendor/m3e/NOTICE`). Not affiliated with or endorsed by Google.
+* **Nav bar icons in `m3e-test.html`:** the `free_breakfast`, `tune`, `bookmark` and `settings` glyphs are inline SVG paths from Google Material Icons (Apache License 2.0). No font or remote request.
 * **User manual:** `documentation/NespressoExpertEN350G.pdf` is the official manual, copyright of its owner. It is not covered by this project's MIT License.
 * **Trademarks:** Nespresso is a trademark of its owner. This is an unofficial project, not affiliated with or endorsed by Nespresso.
 
