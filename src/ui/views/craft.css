@@ -26,3 +26,6 @@
   --m3e-expansion-header-padding-right: 0;
 }
 @media (max-height: 500px) { .craft-builder, .craft-cycle { scroll-margin-top: 80px; } }
+/* The lockout line (machine.css) makes the sticky header taller. */
+.shell:has(#lockout:not([hidden])) :is(.craft-builder, .craft-cycle) { scroll-margin-top: 151px; }
+@media (min-width: 600px) { .shell:has(#lockout:not([hidden])) :is(.craft-builder, .craft-cycle) { scroll-margin-top: 131px; } }
