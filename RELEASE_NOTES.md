@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.14.10`** — Safer Auth Key extraction from Android backups and database files.
 - **`v0.14.9`** — New app icon (white cup on teal) and full credits in the README.
 - **`v0.14.0 – v0.14.4`** — Adds Edge/WinRT GATT connection stabilization (Service 1 auth before notifications, in-progress retry, early-drop guard, auth fail probe, and half-open cleanup), live lid/sensor telematics logging, post-write cup-size readback diagnostics & `06aa3a24` notifications, local live-debugging log streaming on `server.py`, plus the redesigned **Capsule Stock & Alerts** UI (`#stockPanel`).
 - **`v0.13.8 – v0.13.17`** — Fixes **Great Americano XL** & multi-stage brew handoffs, aligns **Rotary Dial slots** (`Americano Coffee/Water` & `Hot Water`) with connect-time dial logging, removes false `0xC0` alerts, duplicate disconnect logs, and legacy hidden controls, deduplicates temperature helpers, and adds newline-preserving **Copy Logs**.
@@ -33,6 +34,9 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.14.10` — `2026-12-28`
+- **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Quoted SQLite table names read from user-supplied `.ab` / `.db` files (Fixes `#23`).
 
 ### `v0.14.8` — `2026-11-17`
 - **`app.js`, `tests/test_app.js`**: Retired the 10-second BLE post-brew top-up countdown in `finishBrewTracking()` because live hardware (`FW 1.244`) ejects/locks the capsule faster than 10s and rejects post-brew `03 05 07` commands with `0x24 0x12` (`SLIDER_NOT_BEEN_OPENED`). Brew completion now closes the modal cleanly after 600ms.
