@@ -2253,6 +2253,13 @@ test('Fix [#43]: Read from Machine shows the machine size, and later dial values
   assert.equal(el.inputCupVolume.value, '60');
 });
 
+test('Feature [#43]: the shared dial slot limits match the Classic selector', async () => {
+  const { DIAL_SLOTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/dial.js')).href);
+  const classic = [...CLASSIC_HTML.matchAll(/<option value="(\d)" data-min="(\d+)" data-max="(\d+)"/g)]
+    .map(([, , min, max]) => ({ min: Number(min), max: Number(max) }));
+  assert.deepEqual(DIAL_SLOTS.map(({ min, max }) => ({ min, max })), classic);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;

@@ -118,6 +118,31 @@ export function classicUi(page, machine) {
       await byId('inputCupVolume').fill(String(ml));
       await byId('btnWriteCupSize').click();
     },
+    async readDialVolume(target) {
+      await byId('selectCupTarget').selectOption(String(target));
+      await byId('btnReadCupSize').click();
+    },
+    async expectDialVolume(ml) {
+      await expect(byId('inputCupVolume')).toHaveValue(String(ml));
+    },
+    async applyAppCalibration(target) {
+      await byId('selectCupTarget').selectOption(String(target));
+      await byId('btnProfileAppCalibration').click();
+    },
+
+    // Machine tab: descaling guide
+    async prepareDescale() {
+      await byId('btnBlePrepDescale').click();
+    },
+    async expectDescalePrep(text) {
+      await expect(byId('descalePrepStatus')).toHaveText(text);
+    },
+    async stepDescale(direction) {
+      await byId({ prev: 'btnDescalePrevStep', next: 'btnDescaleNextStep', reset: 'btnDescaleResetSteps' }[direction]).click();
+    },
+    async expectDescaleStep(title) {
+      await expect(byId('visStepTitle')).toHaveText(title);
+    },
 
     // Machine tab: stock
     async setStock(count) {
