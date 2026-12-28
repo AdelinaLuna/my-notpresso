@@ -40,6 +40,8 @@ const ASSETS = [
   './src/core/dial.js',
   './src/core/descale.js',
   './src/core/telemetry.js',
+  './src/core/drinks.js',
+  './src/core/brew.js',
   './src/core/version.js',
   './src/core/manual.js',
   './documentation/NespressoExpertEN350G.pdf',

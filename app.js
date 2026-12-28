@@ -7,11 +7,11 @@
  */
 
 import {
-  BLE_UUIDS, SYSTEM_RINSE_STEPS, PRESET_DRINK_DEFAULTS,
+  BLE_UUIDS, PRESET_DRINK_DEFAULTS,
   bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
-import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
+import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout, moveRecipe } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
@@ -19,6 +19,12 @@ import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionS
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
 import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale } from './src/core/descale.js';
 import { isManualSectionShown, manualPdfUrl } from './src/core/manual.js';
+import { createBrew } from './src/core/brew.js';
+import {
+  TEMP_MODES, getTempLabel, getShortTempLabel, formatMmSs, snapCoffeeVolume, snapWaterVolume, isTwoStagePreset,
+  resetPresetTweak, presetVolumeLabel, presetSubtitle, presetActionText, getRecipeTempKey, effectiveRecipeTempMode,
+  recipeTotalMl, recipeDetailText
+} from './src/core/drinks.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -319,6 +325,49 @@ const session = createSession({
   onDialVolume: (targetIdx, volMl) => applyMachineCupTargetVolume(targetIdx, volMl)
 });
 
+// Brew workflows live in src/core/brew.js; this renders its sheet and rinse status.
+const brew = createBrew({
+  state,
+  write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
+  sleep: (ms) => sleep(ms),
+  log: (msg, type) => log(msg, type),
+  toast: (msg) => showToast(msg),
+  onChange: () => renderBrewSheet(),
+  onRinse: () => renderSystemRinse(),
+  onRejected: (reason) => showRejectionBanner(reason),
+  onStopped: () => { el.badgeScheduleStatus.textContent = 'Idle'; }
+});
+
+const BREW_GRAPHIC = { brewing: '☕', soaking: '⏱️', done: '✨' };
+function renderBrewSheet() {
+  const view = brew.view;
+  el.brewModal.classList.toggle('hidden', !view.open);
+  el.brewCupGraphic.textContent = BREW_GRAPHIC[view.phase];
+  el.brewModalTitle.textContent = view.title;
+  el.brewModalSub.textContent = view.detail;
+  el.brewProgressBar.style.width = `${view.progress}%`;
+  el.soakControlBox.classList.toggle('hidden', !view.soak);
+  if (view.soakSec !== null) el.soakTimerDisplay.textContent = formatMmSs(view.soakSec);
+  if (view.clampSec !== null) el.soakTimeoutHint.textContent = `Firmware LONG_BREW_TIMEOUT window remaining: ${formatMmSs(view.clampSec)}`;
+}
+
+function renderSystemRinse() {
+  const { badge, detail, running } = brew.rinse;
+  if (el.badgeRinseStatus) el.badgeRinseStatus.textContent = badge;
+  if (el.rinseStatusText) el.rinseStatusText.textContent = detail;
+  if (el.btnStartSystemRinse) el.btnStartSystemRinse.disabled = running;
+  if (el.btnStopSystemRinse) el.btnStopSystemRinse.disabled = !running;
+}
+
+function showRejectionBanner(reason) {
+  if (!el.ledTelematicsBanner) return;
+  el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn');
+  el.ledTelematicsBanner.classList.add('led-state-err');
+  el.ledBannerDot.className = 'led-dot led-err led-blink';
+  el.ledBannerTitle.textContent = 'Brew Command Rejected by Machine';
+  el.ledBannerDesc.textContent = reason;
+}
+
 function writeBleCharacteristic(uuid, uint8Bytes) { return ble.write(uuid, uint8Bytes); }
 function readBleCharacteristic(uuid) { return ble.read(uuid); }
 function clearCharacteristicListeners() { ble.clearListeners(); }
@@ -495,29 +544,14 @@ function handleRawCharacteristicBytes(uuid, bytes) {
     syncDescaleStepFromTelemetry(prevState, stateCode, waterTankEmpty, descalingNeeded);
 
     // Handle active multi-stage workflows on state transitions!
-    Promise.resolve(handleWorkflowStatusUpdate(prevState, stateCode, waterTankEmpty)).catch((err) => {
-      state.activeWorkflow = null;
-      finishBrewTracking({ immediate: true });
-      log(`Workflow update error: ${err.message}`, 'err');
-      showToast(`Workflow error: ${err.message}`);
-    });
+    handleWorkflowStatusUpdate(prevState, stateCode, waterTankEmpty);
 
   } else if (value.type === 'slider') {
     const isOpen = value.open;
     el.chipSliderState.textContent = isOpen ? 'Open' : 'Closed';
     refreshLedTelematicsBanner();
     updateDescaleGuideUI();
-    const pending = state.pendingStage2Split;
-    if (pending && pending.awaitingSliderCycle) {
-      if (isOpen) {
-        pending.sawSliderOpen = true;
-        if (el.brewModalSub) el.brewModalSub.textContent = `Slider open — close slider to launch ${pending.stage2.label}`;
-      } else if (pending.sawSliderOpen) {
-        pending.awaitingSliderCycle = false;
-        log(`Slider cycled (OPEN -> CLOSED); auto-launching Stage 2: ${pending.stage2.label}`, 'info');
-        launchSplitTempStage2(pending, true);
-      }
-    }
+    brew.slider(isOpen);
 
   } else if (value.type === 'auth-type') {
     el.chipPairingState.textContent = value.code === 2 ? 'Auth OK (2)' : `Unpaired (${value.code})`;
@@ -564,47 +598,7 @@ function handleRawCharacteristicBytes(uuid, bytes) {
 }
 
 function decodeCommandResponse(bytes) {
-  const { hex, respCode, subCode, rejection, ack, needsSliderCycle } = parseCommandResponse(bytes);
-
-  const rejectCommand = (reason) => {
-    log(`[06aa3a52 Command Rejected] ${reason} (${hex})`, 'err');
-    const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
-    state.activeWorkflow = null;
-    state.pendingStage2Split = null;
-    clearInterval(state.soakInterval);
-    el.soakControlBox.classList.add('hidden');
-    finishBrewTracking({ immediate: true });
-    el.brewModal.classList.add('hidden');
-    if (wasRinse) {
-      updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
-    }
-    if (el.ledTelematicsBanner) {
-      el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn');
-      el.ledTelematicsBanner.classList.add('led-state-err');
-      el.ledBannerDot.className = 'led-dot led-err led-blink';
-      el.ledBannerTitle.textContent = 'Brew Command Rejected by Machine';
-      el.ledBannerDesc.textContent = reason;
-    }
-    showToast(reason);
-  };
-
-  if (needsSliderCycle && state.pendingStage2Split && !state.pendingStage2Split.awaitingSliderCycle) {
-    const pending = state.pendingStage2Split;
-    pending.awaitingSliderCycle = true;
-    pending.sawSliderOpen = false;
-    clearInterval(state.brewInterval);
-    state.isBrewing = false;
-    if (el.brewModalTitle) el.brewModalTitle.textContent = 'Open & Close Slider for Stage 2';
-    if (el.brewModalSub) el.brewModalSub.textContent = `Hardware requires slider cycle before ${pending.stage2.label}. Open & close slider now...`;
-    log(`[06aa3a52] Stage 2 paused (0x24 0x12): waiting for slider OPEN -> CLOSED before ${pending.stage2.label} (${hex})`, 'warn');
-    showToast('Open & close slider to start Stage 2!');
-  } else if (rejection) {
-    rejectCommand(rejection);
-  } else if (ack) {
-    log(`[06aa3a52 CommandResponse] ACK / DONE (${hex})`, 'rx');
-  } else {
-    log(`[06aa3a52 CommandResponse] code=0x${respCode.toString(16)} sub=0x${subCode.toString(16)} (${hex})`, 'rx');
-  }
+  brew.commandResponse(parseCommandResponse(bytes));
 }
 
 async function disconnectBle() {
@@ -614,12 +608,7 @@ async function disconnectBle() {
 
 function onDisconnected() {
   if (!resetConnectionState(state)) return;
-  clearInterval(state.brewInterval);
-  clearInterval(state.soakInterval);
-  dismissPostBrewModal();
-  if (el.soakControlBox) el.soakControlBox.classList.add('hidden');
-  if (el.brewModal) el.brewModal.classList.add('hidden');
-  updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
+  brew.reset();
   clearCharacteristicListeners();
   updateConnectionUI();
   log('Disconnected from machine.', 'warn');
@@ -652,329 +641,20 @@ function updateConnectionUI() {
 }
 
 
-const TEMP_MODES = {
-  1: { label: 'Warm ~80°C', short: '80°C' },
-  0: { label: 'Hot ~85°C',  short: '85°C' },
-  2: { label: 'Max ~90°C',  short: '90°C' }
-};
-
-function getTempLabel(tempCode) {
-  return (TEMP_MODES[tempCode] || TEMP_MODES[0]).label;
-}
-
-function getShortTempLabel(tempCode) {
-  return (TEMP_MODES[tempCode] || TEMP_MODES[0]).short;
-}
-
-async function brewPreset(drinkName, sizeCode, tempCode) {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  state.activeWorkflow = null;
-  state.lastBrewTemp = tempCode & 0xFF;
-  const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
-  log(`Triggering ${drinkName} (ID: 0x0${sizeCode}, Temp: ${getTempLabel(tempCode)}): ${bytesToHex(payload)}`, 'tx');
-
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, payload);
-    startBrewTracking(`Brewing ${drinkName}`, `Temperature: ${getTempLabel(tempCode)}`, calculateBrewDuration(sizeCode));
-  } catch (err) {
-    log(`Brew error: ${err.message}`, 'err');
-    showToast(`Brew error: ${err.message}`);
-  }
-}
-
-async function sendSingleStageCustomBrew(coffeeMl, waterMl, tempCode, sequence, titleLabel) {
-  state.lastBrewTemp = tempCode & 0xFF;
-  const recipePayload = buildSetRecipePayload(coffeeMl, waterMl, sequence);
-  log(`writeRecipe [Coffee ${coffeeMl}ml, Water ${waterMl}ml, ${sequence}]: ${bytesToHex(recipePayload)}`, 'tx');
-  await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, recipePayload);
-  await sleep(250);
-
-  const execPayload = buildProgrammedBrewPayload(0x07, tempCode, 0);
-  log(`writeBrewWithTemperatureNow (0x07, ${getTempLabel(tempCode)}): ${bytesToHex(execPayload)}`, 'tx');
-  await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, execPayload);
-
-  const estDuration = Math.max(15, Math.round((coffeeMl + waterMl) * 0.33));
-  startBrewTracking(titleLabel || `Brewing Custom (${coffeeMl}ml + ${waterMl}ml)`, `Temp: ${getTempLabel(tempCode)} • ${sequence === 'water-first' ? 'Water → Coffee' : 'Coffee → Water'}`, estDuration);
-}
-
-/**
- * Executes either a Single-Temp Custom Recipe OR a 2-Stage Split-Temperature Recipe ("Great Americano")!
- */
-async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  if (coffeeMl === 0 && waterMl === 0) {
-    showToast('Set at least Coffee or Water volume above 0 ml!');
-    return;
-  }
-
-  const sequence = options.seq || state.customSequence || 'coffee-first';
-  const singleTemp = options.temp !== undefined ? options.temp : state.customTemp;
-  const coffeeTemp = options.coffeeTemp !== undefined ? options.coffeeTemp : state.customCoffeeTemp;
-  const waterTemp = options.waterTemp !== undefined ? options.waterTemp : state.customWaterTemp;
-  const splitTemp = options.splitTemp !== undefined ? options.splitTemp : (coffeeTemp !== waterTemp);
-
-  // If only 1 ingredient is > 0 or both temperatures are identical, run native 1-command recipe:
-  if (!splitTemp || coffeeMl === 0 || waterMl === 0 || coffeeTemp === waterTemp) {
-    state.activeWorkflow = null;
-    const effectiveTemp = coffeeMl === 0
-      ? waterTemp
-      : (options.splitTemp === false && options.temp !== undefined ? singleTemp : coffeeTemp);
-    try {
-      await sendSingleStageCustomBrew(coffeeMl, waterMl, effectiveTemp, sequence);
-    } catch (err) {
-      log(`Custom recipe error: ${err.message}`, 'err');
-      showToast(`Error: ${err.message}`);
-    }
-    return;
-  }
-
-  // Otherwise execute 2-Stage Split-Temperature Orchestration!
-  const firstIsWater = sequence === 'water-first';
-  const stage1 = firstIsWater
-    ? { coffeeMl: 0, waterMl, temp: waterTemp, label: `Stage 1/2: ${waterMl}ml Water (${getTempLabel(waterTemp)})` }
-    : { coffeeMl, waterMl: 0, temp: coffeeTemp, label: `Stage 1/2: ${coffeeMl}ml Coffee (${getTempLabel(coffeeTemp)})` };
-  const stage2 = firstIsWater
-    ? { coffeeMl, waterMl: 0, temp: coffeeTemp, label: `Stage 2/2: ${coffeeMl}ml Coffee (${getTempLabel(coffeeTemp)})` }
-    : { coffeeMl: 0, waterMl, temp: waterTemp, label: `Stage 2/2: ${waterMl}ml Water (${getTempLabel(waterTemp)})` };
-
-  state.activeWorkflow = {
-    type: 'two-stage-split',
-    stage: 1,
-    stage1,
-    stage2,
-    stage2Triggered: false
-  };
-
-  log(`Starting 2-Stage Split-Temp Brew: [${stage1.label}] -> [${stage2.label}]`, 'info');
-  try {
-    await sendSingleStageCustomBrew(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label);
-    el.brewModalSub.textContent = `Next up automatically: ${stage2.label}`;
-  } catch (err) {
-    state.activeWorkflow = null;
-    log(`Split-temp Stage 1 error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
-
-// 10. Bloom & Cleaning Capsule Multi-Phase Workflows
-async function startWaterPauseSoakWorkflow(phase1Ml, waitSec, phase2Ml, tempCode) {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-
-  const phase1Sec = Math.max(5, Math.round(phase1Ml / 3.4));
-  state.activeWorkflow = {
-    type: 'water-pause-soak',
-    phase1Ml,
-    phase1Sec,
-    waitSec,
-    phase2Ml,
-    tempCode,
-    soakStarted: false
-  };
-
-  log(`Starting In-Chamber Water-Pause Soak: Phase 1 (~${phase1Ml}ml / ~${phase1Sec}s) -> ${waitSec}s Soak -> ${phase2Ml}ml Flush`, 'info');
-  try {
-    await sendSingleStageCustomBrew(
-      phase2Ml,
-      0,
-      tempCode,
-      'coffee-first',
-      `Phase 1: Wetting Capsule (${phase1Ml} ml target)`
-    );
-    el.soakControlBox.classList.remove('hidden');
-    el.soakTimerDisplay.textContent = formatMmSs(waitSec);
-    el.brewModalSub.textContent = `At ~${phase1Ml} ml (~${phase1Sec}s), lift water tank 1 cm (or let low water run out) to pause chamber!`;
-  } catch (err) {
-    state.activeWorkflow = null;
-    log(`Water-pause start error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
-
-async function startTwoStageBloomMacro(phase1Ml, waitSec, phase2Ml, tempCode) {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-
-  state.activeWorkflow = {
-    type: 'two-stage-bloom',
-    stage: 1,
-    phase1Ml,
-    waitSec,
-    phase2Ml,
-    tempCode,
-    soakStarted: false,
-    stage2Triggered: false
-  };
-
-  log(`Starting 2-Stage Bloom/Clean Macro: ${phase1Ml}ml -> ${waitSec}s Wait -> ${phase2Ml}ml`, 'info');
-  try {
-    await sendSingleStageCustomBrew(
-      phase1Ml,
-      0,
-      tempCode,
-      'coffee-first',
-      `Stage 1/2: Pulling ${phase1Ml} ml (${getTempLabel(tempCode)})`
-    );
-    el.soakControlBox.classList.remove('hidden');
-    el.soakTimerDisplay.textContent = formatMmSs(waitSec);
-    el.brewModalSub.textContent = `After ${phase1Ml} ml finishes, ${waitSec}s countdown will start automatically.`;
-  } catch (err) {
-    state.activeWorkflow = null;
-    log(`2-Stage macro error: ${err.message}`, 'err');
-    showToast(`Error: ${err.message}`);
-  }
-}
-
-function beginSoakCountdown(waitSec, clampMaxSec = 300) {
-  if (!state.activeWorkflow) return;
-  state.activeWorkflow.soakStarted = true;
-  state.soakRemainingSec = waitSec;
-  state.clampTimeoutRemainingSec = clampMaxSec;
-
-  clearInterval(state.brewInterval);
-  clearInterval(state.soakInterval);
-  log(`Soak timer active (${waitSec}s, clamp window ${clampMaxSec}s)`, 'info');
-
-  el.soakControlBox.classList.remove('hidden');
-  el.brewCupGraphic.textContent = '⏱️';
-  el.brewModalTitle.textContent = `Soaking / Blooming Capsule (${waitSec}s)`;
-  el.brewModalSub.textContent = state.activeWorkflow.type === 'water-pause-soak'
-    ? 'Chamber clamped! Refill/seat water tank, then tap Resume when timer reaches 00:00.'
-    : 'Countdown active! Re-drop cleaning capsule & flick slider if needed; Stage 2 fires at 00:00.';
-
-  state.soakInterval = setInterval(async () => {
-    state.soakRemainingSec = Math.max(0, state.soakRemainingSec - 1);
-    state.clampTimeoutRemainingSec = Math.max(0, state.clampTimeoutRemainingSec - 1);
-
-    el.soakTimerDisplay.textContent = formatMmSs(state.soakRemainingSec);
-    el.soakTimeoutHint.textContent = `Firmware LONG_BREW_TIMEOUT window remaining: ${formatMmSs(state.clampTimeoutRemainingSec)}`;
-
-    const pct = Math.min(100, Math.round(((waitSec - state.soakRemainingSec) / Math.max(1, waitSec)) * 100));
-    el.brewProgressBar.style.width = `${pct}%`;
-
-    if (state.soakRemainingSec === 0) {
-      clearInterval(state.soakInterval);
-      showToast('Soak / Bloom timer complete! Ready for Phase 2.');
-      log('Soak / Bloom timer reached 00:00!', 'info');
-
-      if (state.activeWorkflow && state.activeWorkflow.type === 'two-stage-bloom' && !state.activeWorkflow.stage2Triggered) {
-        await resumePhase2Extraction();
-      } else {
-        el.brewModalTitle.textContent = 'Soak Complete — Tap Resume!';
-      }
-    }
-  }, 1000);
-}
-
-async function resumePhase2Extraction() {
-  const wf = state.activeWorkflow;
-  if (!wf) return;
-  clearInterval(state.soakInterval);
-  wf.stage2Triggered = true;
-  el.soakControlBox.classList.add('hidden');
-  el.brewCupGraphic.textContent = '☕';
-
-  const flushMl = wf.type === 'water-pause-soak'
-    ? Math.max(15, wf.phase2Ml - wf.phase1Ml)
-    : wf.phase2Ml;
-
-  try {
-    log(`Triggering Phase 2 Extraction (${flushMl} ml @ ${getTempLabel(wf.tempCode)})...`, 'tx');
-    state.activeWorkflow = null;
-    await sendSingleStageCustomBrew(
-      flushMl,
-      0,
-      wf.tempCode,
-      'coffee-first',
-      `Phase 2: Extracting ${flushMl} ml (${getTempLabel(wf.tempCode)})`
-    );
-  } catch (err) {
-    log(`Phase 2 resume error: ${err.message}`, 'err');
-    showToast(`Resume error: ${err.message}`);
-  }
-}
-
-async function launchSplitTempStage2(wf, withSettleDelay = false) {
-  wf.stage = 2;
-  wf.stage2Triggered = true;
-  const s2 = wf.stage2;
-  state.activeWorkflow = null;
-  state.pendingStage2Split = wf;
-  try {
-    log(`Launching Stage 2 (${withSettleDelay ? 'READY transition' : 'fallback timer'}): ${s2.label}`, 'info');
-    if (withSettleDelay) {
-      await sleep(350);
-    }
-    await sendSingleStageCustomBrew(s2.coffeeMl, s2.waterMl, s2.temp, 'coffee-first', s2.label);
-  } catch (err) {
-    state.pendingStage2Split = null;
-    finishBrewTracking({ immediate: true });
-    log(`Split-temp Stage 2 error: ${err.message}`, 'err');
-    showToast(`Stage 2 error: ${err.message}`);
-  }
-}
-
-async function handleWorkflowStatusUpdate(prevState, newState, waterTankEmpty) {
-  const wf = state.activeWorkflow;
-  if (wf && newState === 4) {
-    wf.sawBrewing = true;
-  }
-  if (newState === 4 && state.pendingStage2Split && !state.pendingStage2Split.awaitingSliderCycle) {
-    state.pendingStage2Split = null;
-  }
-  const finishedBrewing = (prevState === 4 || !!(wf && wf.sawBrewing)) && newState === 2;
-
-  // 1. If In-Chamber Water-Pause Soak detects Water Tank Empty (06aa3a12 bit 7), auto-start the soak countdown!
-  if (wf && wf.type === 'water-pause-soak' && !wf.soakStarted && waterTankEmpty) {
-    log('Detected Water Tank Empty (06aa3a12 bit 7) — chamber is paused & clamped! Starting soak countdown.', 'info');
-    showToast('Water pause detected! Starting soak timer.');
-    beginSoakCountdown(wf.waitSec, 300);
-    return;
-  }
-
-  // 2. If 2-Stage Split-Temp finished Stage 1 (transitioned from BREWING back to READY=2):
-  if (wf && wf.type === 'two-stage-split' && wf.stage === 1 && !wf.stage2Triggered) {
-    if (finishedBrewing) {
-      await launchSplitTempStage2(wf, true);
-      return;
-    }
-  }
-
-  // 3. If 2-Stage Bloom/Clean Macro finished Stage 1 (transitioned from BREWING back to READY=2):
-  if (wf && wf.type === 'two-stage-bloom' && wf.stage === 1 && !wf.soakStarted) {
-    if (finishedBrewing) {
-      log(`Phase 1 complete. Starting ${wf.waitSec}s soak/bloom countdown...`, 'info');
-      beginSoakCountdown(wf.waitSec, 300);
-      return;
-    }
-  }
-
-  // 4. If 5-Shot System Rinse finished current step (transitioned from BREWING back to READY=2):
-  if (wf && wf.type === 'system-rinse' && !wf.advancing) {
-    if (finishedBrewing) {
-      await advanceOrFinishSystemRinse(wf);
-      return;
-    }
-  }
-
-  // Standard brew progress tracking
-  const mState = MACHINE_STATES[newState] || { isBusy: false };
-  if (mState.isBusy && !state.isBrewing) {
-    startBrewTracking('Extraction in Progress', 'Machine is running...', 30);
-  } else if (!mState.isBusy && state.isBrewing && !state.activeWorkflow) {
-    finishBrewTracking();
-  }
-}
+// Names the Classic handlers and tests use; the behaviour is in src/core/brew.js.
+function brewPreset(drinkName, sizeCode, tempCode) { return brew.preset(drinkName, sizeCode, tempCode); }
+function brewCustomRecipe(coffeeMl, waterMl, options) { return brew.custom(coffeeMl, waterMl, options); }
+function startWaterPauseSoakWorkflow(p1, wait, p2, temp) { return brew.waterPauseSoak(p1, wait, p2, temp); }
+function startTwoStageBloomMacro(p1, wait, p2, temp) { return brew.bloom(p1, wait, p2, temp); }
+function resumePhase2Extraction() { return brew.resume(); }
+function launchSplitTempStage2(wf, withSettleDelay) { return brew.launchStage2(wf, withSettleDelay); }
+function handleWorkflowStatusUpdate(prevState, newState, waterTankEmpty) { return brew.status(prevState, newState, waterTankEmpty); }
+function startBrewTracking(title, subtitle, durationSec) { brew.track(title, subtitle, durationSec); }
+function finishBrewTracking(options) { brew.finish(options); }
+function startSystemRinseWorkflow() { return brew.startRinse(); }
+function stopSystemRinseWorkflow() { return brew.stopRinse(); }
+function executeSavedRecipe(idx) { return brew.saved(idx); }
+function executePresetDrink(drinkKey, useTweaks) { return brew.drink(drinkKey, useTweaks); }
 
 // 11. Hardware Scheduled Brew, Rotary Dial Cup Sizes & User Settings (06aa3a44)
 async function scheduleHardwareBrew() {
@@ -1015,96 +695,6 @@ async function readScheduledBrew() {
   } catch (err) {
     log(`Read schedule error: ${err.message}`, 'err');
   }
-}
-
-async function emergencyStop() {
-  const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
-  state.activeWorkflow = null;
-  clearInterval(state.soakInterval);
-  el.soakControlBox.classList.add('hidden');
-
-  const stopPayload = new Uint8Array([0x03, 0x06, 0x01, 0x02]);
-  log(`Sending Abort Action (03 06 01 02): ${bytesToHex(stopPayload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, stopPayload);
-    finishBrewTracking({ immediate: true });
-    el.badgeScheduleStatus.textContent = 'Idle';
-    if (wasRinse) {
-      updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
-    }
-    showToast('Action cancelled.');
-  } catch (err) {
-    log(`Cancel error: ${err.message}`, 'err');
-  }
-}
-
-function updateSystemRinseUI(badgeText, detailText, isRunning) {
-  if (el.badgeRinseStatus) el.badgeRinseStatus.textContent = badgeText;
-  if (el.rinseStatusText) el.rinseStatusText.textContent = detailText;
-  if (el.btnStartSystemRinse) el.btnStartSystemRinse.disabled = !!isRunning;
-  if (el.btnStopSystemRinse) el.btnStopSystemRinse.disabled = !isRunning;
-}
-
-async function startSystemRinseWorkflow() {
-  if (!state.isConnected) {
-    showToast('Please connect to the machine first!');
-    return;
-  }
-  if (state.sliderOpen) {
-    showToast('Close the capsule slider (with no capsule inside) before rinsing!');
-    return;
-  }
-  state.activeWorkflow = {
-    type: 'system-rinse',
-    stepIndex: 0,
-    totalSteps: SYSTEM_RINSE_STEPS.length,
-    advancing: false
-  };
-  log('Starting First-Use / Post-Weekend 5-Shot System Rinse (3x Lungo + 2x Hot Water)...', 'info');
-  await executeCurrentSystemRinseStep();
-}
-
-async function executeCurrentSystemRinseStep() {
-  const wf = state.activeWorkflow;
-  if (!wf || wf.type !== 'system-rinse') return;
-  const s = SYSTEM_RINSE_STEPS[wf.stepIndex];
-  if (!s) return;
-  wf.advancing = false;
-  wf.sawBrewing = false;
-  updateSystemRinseUI(`Step ${s.step} / ${wf.totalSteps}`, `Running ${s.label}...`, true);
-  const payload = buildProgrammedBrewPayload(s.sizeCode, s.tempCode, 0);
-  log(`System Rinse [${s.step}/${wf.totalSteps}] ${s.label}: ${bytesToHex(payload)}`, 'tx');
-  try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, payload);
-    startBrewTracking(`System Rinse (${s.step}/${wf.totalSteps})`, s.label, calculateBrewDuration(s.sizeCode));
-  } catch (err) {
-    log(`System rinse error at step ${s.step}: ${err.message}`, 'err');
-    state.activeWorkflow = null;
-    updateSystemRinseUI('Error', `System rinse halted at step ${s.step}: ${err.message}`, false);
-    showToast(`System rinse error: ${err.message}`);
-  }
-}
-
-async function advanceOrFinishSystemRinse(wf) {
-  if (!wf || wf.type !== 'system-rinse' || wf.advancing) return;
-  if (wf.stepIndex + 1 < SYSTEM_RINSE_STEPS.length) {
-    wf.advancing = true;
-    wf.stepIndex += 1;
-    log(`System Rinse step complete. Advancing to shot ${wf.stepIndex + 1}/${wf.totalSteps}...`, 'info');
-    await sleep(400);
-    await executeCurrentSystemRinseStep();
-    return;
-  }
-  state.activeWorkflow = null;
-  finishBrewTracking({ immediate: true });
-  updateSystemRinseUI('Complete ✓', '5-shot System Rinse complete (3x Lungo + 2x Hot Water)! Empty drip tray & capsule bin.', false);
-  log('5-Shot System Rinse finished (3x Lungo + 2x Hot Water).', 'info');
-  showToast('5-Shot System Rinse complete! Empty drip tray.');
-}
-
-async function stopSystemRinseWorkflow() {
-  await emergencyStop();
-  updateSystemRinseUI('Stopped', 'System rinse cancelled by user.', false);
 }
 
 const dialIo = createDialIo({
@@ -1327,81 +917,6 @@ async function sendBleFactoryReset() {
 }
 
 // 12. Brewing Progress Overlay Tracking
-function startBrewTracking(title, subtitle, durationSec) {
-  state.isBrewing = true;
-  state.brewDurationSec = durationSec;
-  state.brewStartTime = Date.now();
-  clearInterval(state.postBrewInterval);
-  state.postBrewRemainingSec = 0;
-
-  el.brewCupGraphic.textContent = '☕';
-  el.brewModalTitle.textContent = title;
-  el.brewModalSub.textContent = subtitle || 'Machine is running. Please keep cup under outlet...';
-  el.brewModal.classList.remove('hidden');
-  el.brewProgressBar.style.width = '0%';
-  if (el.postBrewBox) el.postBrewBox.classList.add('hidden');
-  if (el.btnStopBrew) el.btnStopBrew.classList.remove('hidden');
-
-  if (!state.activeWorkflow || state.activeWorkflow.type === 'two-stage-split' || state.activeWorkflow.type === 'system-rinse') {
-    el.soakControlBox.classList.add('hidden');
-  }
-
-  clearInterval(state.brewInterval);
-  state.brewInterval = setInterval(async () => {
-    const elapsedSec = (Date.now() - state.brewStartTime) / 1000;
-    const progress = Math.min(100, Math.round((elapsedSec / state.brewDurationSec) * 100));
-    el.brewProgressBar.style.width = `${progress}%`;
-
-    // If Water-Pause Soak workflow is in Phase 1, show live estimated ml pumped!
-    const wf = state.activeWorkflow;
-    if (wf && wf.type === 'water-pause-soak' && !wf.soakStarted) {
-      const estMl = Math.min(wf.phase2Ml, Math.round(elapsedSec * 3.4));
-      if (estMl >= wf.phase1Ml) {
-        el.brewModalTitle.textContent = `Reached ~${wf.phase1Ml} ml! Lift Water Tank Now!`;
-      } else {
-        el.brewModalTitle.textContent = `Phase 1: ~${estMl} / ${wf.phase1Ml} ml pumped`;
-      }
-    }
-
-    const isMachineBusy = !!(MACHINE_STATES[state.machineState] && MACHINE_STATES[state.machineState].isBusy);
-    const fallbackSec = wf ? state.brewDurationSec + 35 : state.brewDurationSec;
-    if (!isMachineBusy && elapsedSec >= fallbackSec) {
-      log(`Brew fallback timer fired (workflow=${wf ? wf.type : 'single'}, elapsed=${elapsedSec.toFixed(1)}s, state=${state.machineState})`, 'warn');
-      // Fallback if 06aa3a12 notifications did not fire for 2-stage split-temp:
-      try {
-        if (wf && wf.type === 'two-stage-split' && wf.stage === 1 && !wf.stage2Triggered) {
-          await launchSplitTempStage2(wf, false);
-          return;
-        }
-        if (wf && wf.type === 'two-stage-bloom' && wf.stage === 1 && !wf.soakStarted) {
-          beginSoakCountdown(wf.waitSec, 300);
-          return;
-        }
-        if (wf && wf.type === 'system-rinse' && !wf.advancing) {
-          await advanceOrFinishSystemRinse(wf);
-          return;
-        }
-        if (!wf || !wf.soakStarted) {
-          finishBrewTracking();
-        }
-      } catch (err) {
-        state.activeWorkflow = null;
-        finishBrewTracking({ immediate: true });
-        log(`Workflow fallback error: ${err.message}`, 'err');
-        showToast(`Workflow error: ${err.message}`);
-      }
-    }
-  }, 250);
-}
-
-function dismissPostBrewModal() {
-  clearInterval(state.postBrewInterval);
-  state.postBrewRemainingSec = 0;
-  if (el.postBrewBox) el.postBrewBox.classList.add('hidden');
-  if (el.btnStopBrew) el.btnStopBrew.classList.remove('hidden');
-  if (el.brewModal) el.brewModal.classList.add('hidden');
-}
-
 async function triggerPostBrewTopUp(kind) {
   if (!state.isConnected) {
     showToast('Please connect to the machine first!');
@@ -1415,9 +930,9 @@ async function triggerPostBrewTopUp(kind) {
   const temp = state.lastBrewTemp ?? 0;
   try {
     if (kind === 'water') {
-      await sendSingleStageCustomBrew(0, 25, temp, 'coffee-first', `Top-Up: +25 ml Hot Water (${getTempLabel(temp)})`);
+      await brew.single(0, 25, temp, 'coffee-first', `Top-Up: +25 ml Hot Water (${getTempLabel(temp)})`);
     } else {
-      await sendSingleStageCustomBrew(15, 0, temp, 'coffee-first', `Top-Up: +15 ml Coffee (${getTempLabel(temp)})`);
+      await brew.single(15, 0, temp, 'coffee-first', `Top-Up: +15 ml Coffee (${getTempLabel(temp)})`);
     }
   } catch (err) {
     log(`Top-up error: ${err.message}`, 'err');
@@ -1425,59 +940,7 @@ async function triggerPostBrewTopUp(kind) {
   }
 }
 
-function finishBrewTracking({ immediate = false } = {}) {
-  state.isBrewing = false;
-  clearInterval(state.brewInterval);
-  clearInterval(state.postBrewInterval);
-  state.postBrewRemainingSec = 0;
-  el.brewProgressBar.style.width = '100%';
-  if (el.postBrewBox) el.postBrewBox.classList.add('hidden');
-
-  if (immediate || state.activeWorkflow || state.pendingStage2Split || state.errorPresent || state.machineState === 6 || state.machineState === 8) {
-    setTimeout(() => {
-      if (!state.activeWorkflow && !state.pendingStage2Split && state.postBrewRemainingSec === 0) {
-        dismissPostBrewModal();
-      }
-    }, 600);
-    return;
-  }
-
-  // EN 350.G (FW 1.244) drops/locks the capsule faster than 10s and rejects post-brew 03 05 07 with 0x24 0x12
-  if (el.brewCupGraphic) el.brewCupGraphic.textContent = '✨';
-  if (el.brewModalTitle) el.brewModalTitle.textContent = 'Brew Complete';
-  setTimeout(() => {
-    if (!state.activeWorkflow && !state.pendingStage2Split && !state.isBrewing) {
-      dismissPostBrewModal();
-    }
-  }, 600);
-}
-
-function calculateBrewDuration(sizeCode) {
-  switch (sizeCode) {
-    case 0: return 18;
-    case 1: return 25;
-    case 2: return 40;
-    case 5: return 50;
-    case 4: return 45;
-    default: return 30;
-  }
-}
-
 // 13. Custom Recipe & ZeroOrRangeValue Snap Logic (0 or 15..130ml Coffee, 0 or 25..300ml Water)
-function snapCoffeeVolume(rawVal) {
-  const v = parseInt(rawVal, 10) || 0;
-  if (v <= 7) return 0;
-  if (v < 15) return 15;
-  return Math.min(130, v);
-}
-
-function snapWaterVolume(rawVal) {
-  const v = parseInt(rawVal, 10) || 0;
-  if (v <= 12) return 0;
-  if (v < 25) return 25;
-  return Math.min(300, v);
-}
-
 function updateCustomRecipeSummary() {
   const coffee = snapCoffeeVolume(el.sliderCoffeeMl.value);
   const water = snapWaterVolume(el.sliderWaterMl.value);
@@ -1530,41 +993,13 @@ function updateCupRangeHint() {
 }
 
 // 14. Saved Library & Favorites UI
-function getRecipeTempKey(recipe, fallbackIdx = '') {
-  return recipe && recipe.id ? recipe.id : `idx-${fallbackIdx}`;
-}
-
-function getEffectiveRecipeTempMode(recipe, fallbackIdx = '') {
-  const key = getRecipeTempKey(recipe, fallbackIdx);
-  const ov = state.recipeTempOverrides && state.recipeTempOverrides[key];
-  if (ov === 0 || ov === 1 || ov === 2) return ov;
-  if (ov === 'split' && recipe.splitTemp) return 'split';
-  return recipe.splitTemp ? 'split' : (recipe.temp !== undefined ? recipe.temp : 0);
-}
-
-function getRecipeDetailText(recipe, { includeTotal = true, compactSeq = true, fallbackIdx = '' } = {}) {
-  const mode = getEffectiveRecipeTempMode(recipe, fallbackIdx);
-  const tempDesc = mode === 'split'
-    ? `Split: ☕${getTempLabel(recipe.coffeeTemp)} / 💧${getTempLabel(recipe.waterTemp)}`
-    : getTempLabel(mode);
-
-  if (recipe.kind === 'bloom') {
-    const totalMl = (recipe.phase1Ml || 0) + (recipe.phase2Ml || 0);
-    const totalPart = includeTotal ? ` (${totalMl}ml)` : '';
-    return `${recipe.phase1Ml}ml Phase 1 → ${recipe.waitSec}s Soak → ${recipe.phase2Ml}ml Phase 2${totalPart} • ${tempDesc}`;
-  }
-
-  const totalMl = (recipe.coffeeMl || 0) + (recipe.waterMl || 0);
-  const seqLabel = compactSeq
-    ? (recipe.seq === 'water-first' ? 'Water→Coffee' : 'Coffee→Water')
-    : (recipe.seq === 'water-first' ? 'Water first' : 'Coffee first');
-  const totalPart = includeTotal ? ` (${totalMl}ml)` : '';
-  return `${recipe.coffeeMl}ml coffee + ${recipe.waterMl}ml water${totalPart} • ${tempDesc} • ${seqLabel}`;
+function getRecipeDetailText(recipe, options = {}) {
+  return recipeDetailText(state, recipe, { ...options, splitText: (coffee, water) => `Split: ☕${coffee} / 💧${water}` });
 }
 
 function renderRecipeTempPillsHtml(recipe, fallbackIdx = '') {
   const key = escapeHtml(getRecipeTempKey(recipe, fallbackIdx));
-  const mode = getEffectiveRecipeTempMode(recipe, fallbackIdx);
+  const mode = effectiveRecipeTempMode(state, recipe, fallbackIdx);
   const options = [
     { mode: 1, label: '80°', title: 'Warm ~80°C (Low)' },
     { mode: 0, label: '85°', title: 'Hot ~85°C (Medium)' },
@@ -1631,26 +1066,6 @@ function bindSavedRecipeCardActions(container) {
   });
 }
 
-function executeSavedRecipe(idx) {
-  const r = state.savedRecipes[idx];
-  if (!r) return;
-  const mode = getEffectiveRecipeTempMode(r, idx);
-  if (r.kind === 'bloom') {
-    const tempCode = (mode === 0 || mode === 1 || mode === 2) ? mode : (r.temp !== undefined ? r.temp : 0);
-    return startWaterPauseSoakWorkflow(r.phase1Ml, r.waitSec, r.phase2Ml, tempCode);
-  }
-  if (mode === 0 || mode === 1 || mode === 2) {
-    return brewCustomRecipe(r.coffeeMl, r.waterMl, {
-      ...r,
-      splitTemp: false,
-      temp: mode,
-      coffeeTemp: mode,
-      waterTemp: mode
-    });
-  }
-  return brewCustomRecipe(r.coffeeMl, r.waterMl, r);
-}
-
 function renderLibrary() {
   if (!el.libraryList) return;
   el.libraryList.innerHTML = '';
@@ -1706,9 +1121,7 @@ function renderFavoritesOnHome() {
     card.className = 'home-favorite-card';
     card.dataset.idx = String(idx);
 
-    const totalMl = recipe.kind === 'bloom'
-      ? (recipe.phase1Ml || 0) + (recipe.phase2Ml || 0)
-      : (recipe.coffeeMl || 0) + (recipe.waterMl || 0);
+    const totalMl = recipeTotalMl(recipe);
     const desc = getRecipeDetailText(recipe, { includeTotal: false, compactSeq: false, fallbackIdx: idx });
 
     card.innerHTML = `
@@ -1734,17 +1147,8 @@ function renderFavoritesOnHome() {
 }
 
 function moveRecipeFromTo(fromIdx, toIdx) {
-  if (
-    fromIdx === toIdx ||
-    fromIdx < 0 ||
-    toIdx < 0 ||
-    fromIdx >= state.savedRecipes.length ||
-    toIdx >= state.savedRecipes.length
-  ) {
-    return false;
-  }
-  const [moved] = state.savedRecipes.splice(fromIdx, 1);
-  state.savedRecipes.splice(toIdx, 0, moved);
+  const moved = moveRecipe(state.savedRecipes, fromIdx, toIdx);
+  if (!moved) return false;
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
@@ -1775,7 +1179,7 @@ function setCustomStageOrder(seq) {
 }
 
 function setPresetStageOrder(drinkKey, seq) {
-  if (!state.presetTweaks[drinkKey]) resetPresetTweak(drinkKey);
+  if (!state.presetTweaks[drinkKey]) resetPresetTweak(state, drinkKey);
   state.presetTweaks[drinkKey].seq = seq === 'water-first' ? 'water-first' : 'coffee-first';
   const card = Array.from(el.presetDrinkCards || []).find(c => c.dataset && c.dataset.drink === drinkKey);
   if (card) syncPresetCardUI(card, drinkKey);
@@ -2369,110 +1773,16 @@ function closeManualModal() {
 }
 
 // 15. Formatting & Byte Helpers
-function formatMmSs(totalSec) {
-  const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
-  const s = Math.floor(totalSec % 60).toString().padStart(2, '0');
-  return `${m}:${s}`;
-}
-
-
 function escapeHtml(str) {
   return String(str).replace(/[&<>'"]/g, tag => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
   }[tag] || tag));
 }
 
-function resetPresetTweak(drinkKey) {
-  const def = PRESET_DRINK_DEFAULTS[drinkKey];
-  if (!def) return;
-  state.presetTweaks[drinkKey] = JSON.parse(JSON.stringify(def));
-}
-
-function isTwoStagePreset(def) {
-  return Boolean(def && def.coffeeMl > 0 && def.waterMl > 0);
-}
-
-function executePresetDrink(drinkKey, useTweaks = false) {
-  const def = PRESET_DRINK_DEFAULTS[drinkKey];
-  if (!def) return;
-  const cfg = useTweaks ? (state.presetTweaks[drinkKey] || def) : def;
-
-  if (isTwoStagePreset(def)) {
-    const seq = cfg.seq || def.seq || 'coffee-first';
-    const coffeeTemp = cfg.coffeeTemp !== undefined ? cfg.coffeeTemp : (cfg.temp !== undefined ? cfg.temp : 0);
-    const waterTemp = cfg.waterTemp !== undefined ? cfg.waterTemp : (cfg.temp !== undefined ? cfg.temp : 0);
-    state.selectedTemp = coffeeTemp;
-    if (!useTweaks && def.sizeCode !== null) {
-      return brewPreset(def.name, def.sizeCode, coffeeTemp);
-    }
-    return brewCustomRecipe(cfg.coffeeMl, cfg.waterMl, {
-      seq,
-      splitTemp: coffeeTemp !== waterTemp,
-      temp: coffeeTemp,
-      coffeeTemp,
-      waterTemp
-    });
-  }
-
-  if (cfg.temp === 0 || cfg.temp === 1 || cfg.temp === 2) {
-    state.selectedTemp = cfg.temp;
-  }
-  const dialVol = drinkKey === 'hotwater' ? ((state.machineDialVolumes && state.machineDialVolumes[5]) || 200) : def.coffeeMl;
-  const volChanged = drinkKey === 'hotwater'
-    ? (cfg.waterMl !== dialVol)
-    : (useTweaks && (cfg.coffeeMl !== def.coffeeMl || cfg.waterMl !== def.waterMl));
-  if (!volChanged) {
-    return brewPreset(def.name, def.sizeCode, cfg.temp);
-  }
-  return brewCustomRecipe(cfg.coffeeMl, cfg.waterMl, {
-    seq: 'coffee-first',
-    splitTemp: false,
-    temp: cfg.temp,
-    coffeeTemp: cfg.temp,
-    waterTemp: cfg.temp
-  });
-}
-
-function formatPresetActionText(def, cfg) {
-  if (isTwoStagePreset(def)) {
-    const cTemp = cfg.coffeeTemp !== undefined ? cfg.coffeeTemp : 0;
-    const wTemp = cfg.waterTemp !== undefined ? cfg.waterTemp : 0;
-    const cPart = `${cfg.coffeeMl}ml☕ ${getShortTempLabel(cTemp)}`;
-    const wPart = `${cfg.waterMl}ml💧 ${getShortTempLabel(wTemp)}`;
-    const ordered = cfg.seq === 'water-first' ? `${wPart} → ${cPart}` : `${cPart} → ${wPart}`;
-    return `${def.actionLabel} (${ordered})`;
-  }
-  const parts = [];
-  if (def.coffeeMl > 0) parts.push(`${cfg.coffeeMl}ml`);
-  if (def.waterMl > 0) parts.push(`${cfg.waterMl}ml`);
-  return `${def.actionLabel} (${parts.join(' + ')} • ${getTempLabel(cfg.temp)})`;
-}
-
-function getPresetVolumeTag(kind, ml) {
-  const dial = state.machineDialVolumes || DIAL_PROFILE_FACTORY;
-  if (kind === 'coffee') {
-    if (ml === 15) return 'Min';
-    if (ml === 130) return 'Max';
-    if (ml === dial[0]) return 'Ristretto';
-    if (ml === dial[1]) return 'Espresso';
-    if (ml === dial[2]) return 'Lungo';
-    if (ml === dial[3]) return 'Americano';
-    return '';
-  }
-  if (kind === 'water') {
-    if (ml === 25) return 'Min';
-    if (ml === 300) return 'Max';
-    if (ml === dial[5]) return 'Hot Water';
-    if (ml === dial[4]) return 'Americano';
-    if (ml === 160) return 'XL';
-    return '';
-  }
-  return '';
-}
+const presetStageText = (kind, ml, temp) => `${ml}ml${kind === 'coffee' ? '☕' : '💧'} ${getShortTempLabel(temp)}`;
 
 function formatPresetVolumeLabel(kind, ml) {
-  const tag = getPresetVolumeTag(kind, ml);
-  return tag ? `(${tag}) ${ml} ml` : `${ml} ml`;
+  return presetVolumeLabel(state, kind, ml);
 }
 
 function syncPresetCardUI(card, drinkKey) {
@@ -2490,24 +1800,15 @@ function syncPresetCardUI(card, drinkKey) {
   if (wSlider) wSlider.value = cfg.waterMl;
   if (wVal) wVal.textContent = formatPresetVolumeLabel('water', cfg.waterMl);
 
+  const subtitle = presetSubtitle(drinkKey, cfg);
+  const subtitleEl = card.querySelector('.drink-vol');
+  if (subtitle && subtitleEl) subtitleEl.textContent = subtitle;
+
   if (isTwoStagePreset(def)) {
     const iconEl = card.querySelector('.drink-icon');
     if (iconEl) {
       iconEl.textContent = cfg.seq === 'water-first' ? '💧☕' : '☕💧';
     }
-    const volEl = card.querySelector('.drink-vol');
-    if (volEl) {
-      if (drinkKey === 'americano') {
-        volEl.textContent = cfg.seq === 'water-first'
-          ? `Rotary Dial Preset (${def.waterMl}ml + ${def.coffeeMl}ml)`
-          : `Rotary Dial Preset (${def.coffeeMl}ml + ${def.waterMl}ml)`;
-      } else {
-        const cDesc = `${cfg.coffeeMl}ml Coffee (${getTempLabel(cfg.coffeeTemp).replace('~', '')})`;
-        const wDesc = `${cfg.waterMl}ml Water (${getTempLabel(cfg.waterTemp).replace('~', '')})`;
-        volEl.textContent = cfg.seq === 'water-first' ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
-      }
-    }
-
     const stagesList = card.querySelector('.preset-stages-list');
     const coffeeStage = card.querySelector('.preset-stage-item[data-stage="coffee"]');
     const waterStage = card.querySelector('.preset-stage-item[data-stage="water"]');
@@ -2522,17 +1823,13 @@ function syncPresetCardUI(card, drinkKey) {
       btn.classList.toggle('active', parseInt(btn.dataset.temp, 10) === cfg.waterTemp);
     });
   } else {
-    const subtitleEl = card.querySelector('.drink-vol');
-    if (subtitleEl && (drinkKey === 'ristretto' || drinkKey === 'espresso' || drinkKey === 'lungo')) {
-      subtitleEl.textContent = `Rotary Dial Preset (${def.coffeeMl} ml)`;
-    }
     card.querySelectorAll('.preset-temp-btn').forEach(btn => {
       btn.classList.toggle('active', parseInt(btn.dataset.temp, 10) === cfg.temp);
     });
   }
 
   const brewBtn = card.querySelector('.btn-preset-brew-tweaked');
-  if (brewBtn) brewBtn.textContent = formatPresetActionText(def, cfg);
+  if (brewBtn) brewBtn.textContent = presetActionText(def, cfg, presetStageText);
 }
 
 function renderStageTempButtonsHtml(btnClass, selectedTemp) {
@@ -2548,7 +1845,7 @@ function initPresetDrinkCards() {
     const drinkKey = card.dataset.drink;
     const def = PRESET_DRINK_DEFAULTS[drinkKey];
     if (!def) return;
-    if (!state.presetTweaks[drinkKey]) resetPresetTweak(drinkKey);
+    if (!state.presetTweaks[drinkKey]) resetPresetTweak(state, drinkKey);
 
     const panel = card.querySelector('.drink-expand-panel');
     const mainRow = card.querySelector('.drink-card-main');
@@ -2599,7 +1896,7 @@ function initPresetDrinkCards() {
           <small class="field-hint">Tap <strong>Swap Stage Order</strong> to flip Coffee vs Water first. Distinct temps auto-run 2 stages.</small>
           <div class="drink-expand-actions">
             <button type="button" class="btn-sm btn-preset-reset">Reset Default</button>
-            <button type="button" class="btn btn-connect btn-preset-brew-tweaked" style="padding:7px 14px; font-size:12px;">${formatPresetActionText(def, cfg)}</button>
+            <button type="button" class="btn btn-connect btn-preset-brew-tweaked" style="padding:7px 14px; font-size:12px;">${presetActionText(def, cfg, presetStageText)}</button>
           </div>`;
 
         const swapBtn = panel.querySelector('.btn-preset-swap-stages');
@@ -2652,7 +1949,7 @@ function initPresetDrinkCards() {
           </div>
           <div class="drink-expand-actions">
             <button type="button" class="btn-sm btn-preset-reset">Reset Default</button>
-            <button type="button" class="btn btn-connect btn-preset-brew-tweaked" style="padding:7px 14px; font-size:12px;">${formatPresetActionText(def, cfg)}</button>
+            <button type="button" class="btn btn-connect btn-preset-brew-tweaked" style="padding:7px 14px; font-size:12px;">${presetActionText(def, cfg, presetStageText)}</button>
           </div>`;
 
         panel.querySelectorAll('.preset-temp-btn').forEach(btn => {
@@ -2688,7 +1985,7 @@ function initPresetDrinkCards() {
       if (resetBtn) {
         resetBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          resetPresetTweak(drinkKey);
+          resetPresetTweak(state, drinkKey);
           syncPresetCardUI(card, drinkKey);
         });
       }
@@ -2747,7 +2044,7 @@ function initListeners() {
 
   el.btnScheduleBrew.addEventListener('click', scheduleHardwareBrew);
   el.btnReadSchedule.addEventListener('click', readScheduledBrew);
-  el.btnCancelSchedule.addEventListener('click', emergencyStop);
+  el.btnCancelSchedule.addEventListener('click', brew.stop);
 
   // Tab 2: Custom Recipe & Two-Phase Stage Builder
   if (el.btnSwapCustomStages) {
@@ -2889,15 +2186,12 @@ function initListeners() {
   el.btnSaveBloomRecipe.addEventListener('click', saveCurrentBloomRecipe);
 
   // Modal Soak Controls
-  el.btnTriggerSoakTimer.addEventListener('click', () => {
-    const wait = state.activeWorkflow ? state.activeWorkflow.waitSec : state.bloomWaitSec;
-    beginSoakCountdown(wait, 300);
-  });
-  el.btnResumeAfterSoak.addEventListener('click', resumePhase2Extraction);
-  el.btnStopBrew.addEventListener('click', emergencyStop);
+  el.btnTriggerSoakTimer.addEventListener('click', brew.startSoakTimer);
+  el.btnResumeAfterSoak.addEventListener('click', brew.resume);
+  el.btnStopBrew.addEventListener('click', brew.stop);
   if (el.btnTopUpCoffee) el.btnTopUpCoffee.addEventListener('click', () => triggerPostBrewTopUp('coffee'));
   if (el.btnTopUpWater) el.btnTopUpWater.addEventListener('click', () => triggerPostBrewTopUp('water'));
-  if (el.btnDismissPostBrew) el.btnDismissPostBrew.addEventListener('click', dismissPostBrewModal);
+  if (el.btnDismissPostBrew) el.btnDismissPostBrew.addEventListener('click', brew.dismiss);
 
   // Tab 5: Machine & Dial Config
   el.selectCupTarget.addEventListener('change', updateCupRangeHint);

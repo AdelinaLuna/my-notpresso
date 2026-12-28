@@ -1,0 +1,149 @@
+// Preset and saved-recipe rules both UIs share: labels, volume limits, temperature picks and detail texts.
+// Pure: no DOM, no storage, no I/O.
+
+import { PRESET_DRINK_DEFAULTS } from './protocol.js';
+import { DIAL_PROFILE_FACTORY } from './session.js';
+
+export const TEMP_MODES = {
+  1: { label: 'Warm ~80°C', short: '80°C' },
+  0: { label: 'Hot ~85°C',  short: '85°C' },
+  2: { label: 'Max ~90°C',  short: '90°C' }
+};
+
+export function getTempLabel(tempCode) {
+  return (TEMP_MODES[tempCode] || TEMP_MODES[0]).label;
+}
+
+export function getShortTempLabel(tempCode) {
+  return (TEMP_MODES[tempCode] || TEMP_MODES[0]).short;
+}
+
+export function formatMmSs(totalSec) {
+  const m = Math.floor(totalSec / 60).toString().padStart(2, '0');
+  const s = Math.floor(totalSec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+// ZeroOrRangeValue snapping: 0 or 15..130 ml coffee, 0 or 25..300 ml water.
+export function snapCoffeeVolume(rawVal) {
+  const v = parseInt(rawVal, 10) || 0;
+  if (v <= 7) return 0;
+  if (v < 15) return 15;
+  return Math.min(130, v);
+}
+
+export function snapWaterVolume(rawVal) {
+  const v = parseInt(rawVal, 10) || 0;
+  if (v <= 12) return 0;
+  if (v < 25) return 25;
+  return Math.min(300, v);
+}
+
+// --- Presets ---
+
+export function isTwoStagePreset(def) {
+  return Boolean(def && def.coffeeMl > 0 && def.waterMl > 0);
+}
+
+export function resetPresetTweak(state, drinkKey) {
+  const def = PRESET_DRINK_DEFAULTS[drinkKey];
+  if (!def) return;
+  state.presetTweaks[drinkKey] = JSON.parse(JSON.stringify(def));
+}
+
+function presetVolumeTag(state, kind, ml) {
+  const dial = state.machineDialVolumes || DIAL_PROFILE_FACTORY;
+  if (kind === 'coffee') {
+    if (ml === 15) return 'Min';
+    if (ml === 130) return 'Max';
+    if (ml === dial[0]) return 'Ristretto';
+    if (ml === dial[1]) return 'Espresso';
+    if (ml === dial[2]) return 'Lungo';
+    if (ml === dial[3]) return 'Americano';
+    return '';
+  }
+  if (kind === 'water') {
+    if (ml === 25) return 'Min';
+    if (ml === 300) return 'Max';
+    if (ml === dial[5]) return 'Hot Water';
+    if (ml === dial[4]) return 'Americano';
+    if (ml === 160) return 'XL';
+    return '';
+  }
+  return '';
+}
+
+export function presetVolumeLabel(state, kind, ml) {
+  const tag = presetVolumeTag(state, kind, ml);
+  return tag ? `(${tag}) ${ml} ml` : `${ml} ml`;
+}
+
+/** The line under a preset's name, or null when it is fixed text in the markup (hot water). */
+export function presetSubtitle(drinkKey, cfg) {
+  const def = PRESET_DRINK_DEFAULTS[drinkKey];
+  if (!isTwoStagePreset(def)) {
+    return ['ristretto', 'espresso', 'lungo'].includes(drinkKey) ? `Rotary Dial Preset (${def.coffeeMl} ml)` : null;
+  }
+  const waterFirst = cfg.seq === 'water-first';
+  if (drinkKey === 'americano') {
+    return waterFirst
+      ? `Rotary Dial Preset (${def.waterMl}ml + ${def.coffeeMl}ml)`
+      : `Rotary Dial Preset (${def.coffeeMl}ml + ${def.waterMl}ml)`;
+  }
+  const cDesc = `${cfg.coffeeMl}ml Coffee (${getTempLabel(cfg.coffeeTemp).replace('~', '')})`;
+  const wDesc = `${cfg.waterMl}ml Water (${getTempLabel(cfg.waterTemp).replace('~', '')})`;
+  return waterFirst ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
+}
+
+/** Label of the "brew with these settings" button. `stageText(kind, ml, tempCode)` words one stage. */
+export function presetActionText(def, cfg, stageText) {
+  if (isTwoStagePreset(def)) {
+    const coffee = stageText('coffee', cfg.coffeeMl, cfg.coffeeTemp !== undefined ? cfg.coffeeTemp : 0);
+    const water = stageText('water', cfg.waterMl, cfg.waterTemp !== undefined ? cfg.waterTemp : 0);
+    const ordered = cfg.seq === 'water-first' ? `${water} → ${coffee}` : `${coffee} → ${water}`;
+    return `${def.actionLabel} (${ordered})`;
+  }
+  const parts = [];
+  if (def.coffeeMl > 0) parts.push(`${cfg.coffeeMl}ml`);
+  if (def.waterMl > 0) parts.push(`${cfg.waterMl}ml`);
+  return `${def.actionLabel} (${parts.join(' + ')} • ${getTempLabel(cfg.temp)})`;
+}
+
+// --- Saved recipes ---
+
+export function getRecipeTempKey(recipe, fallbackIdx = '') {
+  return recipe && recipe.id ? recipe.id : `idx-${fallbackIdx}`;
+}
+
+/** The temperature a saved recipe brews at: the per-cup pick (1, 0, 2 or 'split'), else what was saved. */
+export function effectiveRecipeTempMode(state, recipe, fallbackIdx = '') {
+  const key = getRecipeTempKey(recipe, fallbackIdx);
+  const ov = state.recipeTempOverrides && state.recipeTempOverrides[key];
+  if (ov === 0 || ov === 1 || ov === 2) return ov;
+  if (ov === 'split' && recipe.splitTemp) return 'split';
+  return recipe.splitTemp ? 'split' : (recipe.temp !== undefined ? recipe.temp : 0);
+}
+
+export function recipeTotalMl(recipe) {
+  return recipe.kind === 'bloom'
+    ? (recipe.phase1Ml || 0) + (recipe.phase2Ml || 0)
+    : (recipe.coffeeMl || 0) + (recipe.waterMl || 0);
+}
+
+/** `splitText(coffeeTempLabel, waterTempLabel)` words a split temperature; each UI marks the stages its way. */
+export function recipeDetailText(state, recipe, { splitText, includeTotal = true, compactSeq = true, fallbackIdx = '' }) {
+  const mode = effectiveRecipeTempMode(state, recipe, fallbackIdx);
+  const tempDesc = mode === 'split'
+    ? splitText(getTempLabel(recipe.coffeeTemp), getTempLabel(recipe.waterTemp))
+    : getTempLabel(mode);
+  const totalPart = includeTotal ? ` (${recipeTotalMl(recipe)}ml)` : '';
+
+  if (recipe.kind === 'bloom') {
+    return `${recipe.phase1Ml}ml Phase 1 → ${recipe.waitSec}s Soak → ${recipe.phase2Ml}ml Phase 2${totalPart} • ${tempDesc}`;
+  }
+
+  const seqLabel = compactSeq
+    ? (recipe.seq === 'water-first' ? 'Water→Coffee' : 'Coffee→Water')
+    : (recipe.seq === 'water-first' ? 'Water first' : 'Coffee first');
+  return `${recipe.coffeeMl}ml coffee + ${recipe.waterMl}ml water${totalPart} • ${tempDesc} • ${seqLabel}`;
+}

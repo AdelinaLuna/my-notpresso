@@ -3,6 +3,7 @@
  * These pin the writes, waits and sheet text of every workflow, so moving the logic cannot change them.
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 export default function register(test, createAppHarness) {
   // A connected app that records writes and timeouts in order, with failable writes.
@@ -334,6 +335,61 @@ export default function register(test, createAppHarness) {
     assert.equal(r.sub(), 'Hardware requires slider cycle before Stage 2/2: 160ml Water (Warm ~80°C). Open & close slider now...');
     r.h.ctx.handleRawCharacteristicBytes(r.h.eval('BLE_UUIDS.CHAR_SLIDER'), new Uint8Array([0x00]));
     assert.equal(r.sub(), 'Slider open — close slider to launch Stage 2/2: 160ml Water (Warm ~80°C)');
+  });
+
+  // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
+  test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
+    const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');
+    const files = fs.readdirSync(new URL('../src/core/', import.meta.url));
+    for (const file of ['brew.js', 'drinks.js']) {
+      const src = read(file);
+      const imported = new Set([...src.matchAll(/^import \{([^}]*)\} from/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
+      const body = src.replace(/^import [^;]*;/gm, '').replace(/'(?:[^'\\\n]|\\.)*'|\/\/.*$/gm, '');
+      for (const other of files.filter((f) => f !== file)) {
+        for (const [, name] of read(other).matchAll(/^export (?:async )?(?:const|function) (\w+)/gm)) {
+          if (name !== 'state' && new RegExp(`(?<![.\\w])${name}\\b`).test(body)) assert.ok(imported.has(name), `${file} imports ${name}`);
+        }
+      }
+    }
+  });
+
+  test('Brew [#39]: the core module runs on its own and reports through its hooks', async () => {
+    const { createBrew } = await import('../src/core/brew.js');
+    const events = [];
+    const state = { isConnected: true, activeWorkflow: null, pendingStage2Split: null, sliderOpen: false, machineState: 2 };
+    let fail = false;
+    const brew = createBrew({
+      state,
+      write: async () => { if (fail) throw new Error('boom'); },
+      sleep: async () => {},
+      log: () => {},
+      toast: (text) => events.push(['toast', text]),
+      onChange: () => {},
+      onRinse: () => events.push(['rinse', brew.rinse.badge, brew.rinse.running]),
+      onRejected: (reason) => events.push(['rejected', reason]),
+      onStopped: () => events.push(['stopped'])
+    });
+
+    assert.equal(brew.view.open, false);
+    await brew.startRinse();
+    assert.equal(brew.view.open, true);
+    assert.equal(brew.view.title, 'System Rinse (1/5)');
+    await brew.stopRinse();
+    assert.equal(brew.view.soak, false);
+    assert.deepEqual(events, [
+      ['rinse', 'Step 1 / 5', true], ['stopped'], ['rinse', 'Idle (5 Shots)', false], ['toast', 'Action cancelled.'], ['rinse', 'Stopped', false]
+    ]);
+
+    events.length = 0;
+    await brew.waterPauseSoak(40, 60, 130, 2);
+    assert.equal(brew.view.soakSec, 60);
+    brew.startSoakTimer();
+    assert.equal(brew.view.phase, 'soaking');
+    brew.commandResponse({ hex: '', rejection: 'No.' });
+    assert.deepEqual([brew.view.open, brew.view.soak, state.activeWorkflow], [false, false, null]);
+    assert.deepEqual(events, [['rejected', 'No.'], ['toast', 'No.']]);
+    brew.reset();
+    assert.equal(brew.rinse.badge, 'Idle (5 Shots)');
   });
 
   test('Brew [#39]: a saved bloom recipe runs the water-pause soak at the picked temperature', async () => {

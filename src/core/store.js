@@ -233,6 +233,14 @@ export function saveSavedRecipes(storage, recipes) {
   storage.setItem(SAVED_RECIPES_STORAGE_KEY, JSON.stringify(recipes));
 }
 
+// Reorders in place. Returns the moved recipe, or null when there is nothing to move.
+export function moveRecipe(recipes, fromIdx, toIdx) {
+  if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= recipes.length || toIdx >= recipes.length) return null;
+  const [moved] = recipes.splice(fromIdx, 1);
+  recipes.splice(toIdx, 0, moved);
+  return moved;
+}
+
 // Returns the parsed volume map, or null when nothing valid is stored.
 export function readMachineDialVolumes(storage) {
   try {
