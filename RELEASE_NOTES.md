@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.14.11`** — Auth Key extractor no longer passes terminal control characters from backup files to your screen.
 - **`v0.14.10`** — Safer Auth Key extraction from Android backups and database files.
 - **`v0.14.9`** — New app icon (white cup on teal) and full credits in the README.
 - **`v0.14.0 – v0.14.4`** — Adds Edge/WinRT GATT connection stabilization (Service 1 auth before notifications, in-progress retry, early-drop guard, auth fail probe, and half-open cleanup), live lid/sensor telematics logging, post-write cup-size readback diagnostics & `06aa3a24` notifications, local live-debugging log streaming on `server.py`, plus the redesigned **Capsule Stock & Alerts** UI (`#stockPanel`).
@@ -34,6 +35,9 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.14.11` — `2026-12-28`
+- **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Replaced non-printable characters in printed backup values and parsing errors; uncaught errors print one `[!] Error:` line (Fixes `#54`).
 
 ### `v0.14.10` — `2026-12-28`
 - **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Quoted SQLite table names read from user-supplied `.ab` / `.db` files (Fixes `#23`).
