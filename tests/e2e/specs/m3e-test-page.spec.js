@@ -68,3 +68,78 @@ test.describe('offline via service worker', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test('each navigation bar item shows an inline SVG icon in its icon slot', async ({ page }) => {
+  await page.goto(PAGE);
+  await expectAllDefined(page);
+  const items = page.locator('m3e-nav-item');
+  await expect(items).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
+    const icon = items.nth(i).locator('svg[slot="icon"]');
+    await expect(icon).toHaveCount(1);
+    const box = await icon.boundingBox();
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.height).toBeGreaterThan(0);
+  }
+});
+
+test('theme choice and slider value survive a reload', async ({ page }) => {
+  await page.goto(PAGE);
+  await expectAllDefined(page);
+  await page.locator('[data-scheme="dark"]').click();
+  const slider = page.getByRole('slider', { name: 'Volume in millilitres' });
+  await slider.focus();
+  for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowRight');
+  await expect.poll(() => page.locator('m3e-slider-thumb').evaluate((t) => t.value)).toBe(70);
+
+  await page.reload();
+  await expectAllDefined(page);
+  await expect(page.locator('m3e-theme').first()).toHaveAttribute('scheme', 'dark');
+  await expect(page.locator('[data-scheme="dark"]')).toHaveAttribute('selected', '');
+  await expect(page.locator('[data-scheme="auto"]')).not.toHaveAttribute('selected', '');
+  await expect.poll(() => page.locator('m3e-slider-thumb').evaluate((t) => t.value)).toBe(70);
+});
+
+test('Android Back closes the bottom sheet instead of leaving the page', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.goto(PAGE);
+  await expectAllDefined(page);
+  const sheet = page.locator('m3e-bottom-sheet').first();
+  await page.locator('m3e-bottom-sheet-trigger').click();
+  await expect(sheet).toHaveJSProperty('open', true);
+  await page.goBack();
+  await expect(sheet).toHaveJSProperty('open', false);
+  expect(page.url()).toContain(PAGE);
+});
+
+test('closing the sheet by an action leaves no history entry behind', async ({ page }) => {
+  await page.goto('/index.html');
+  await page.goto(PAGE);
+  await expectAllDefined(page);
+  const sheet = page.locator('m3e-bottom-sheet').first();
+  await page.locator('m3e-bottom-sheet-trigger').click();
+  await expect(sheet).toHaveJSProperty('open', true);
+  await page.locator('m3e-list-action', { hasText: 'Brew now' }).click();
+  await expect(sheet).toHaveJSProperty('open', false);
+  await page.waitForFunction(() => history.state === null);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/index\.html$/);
+});
+
+test('last bottom sheet item clears a browser toolbar over the bottom of the viewport', async ({ page }) => {
+  await page.goto(PAGE);
+  await expectAllDefined(page);
+  // Stand-in for Chrome's bottom toolbar: 56px band over the bottom of the visible (dynamic) viewport.
+  await page.evaluate(() => {
+    const bar = document.createElement('div');
+    bar.id = 'fake-toolbar';
+    bar.style.cssText = 'position:fixed;left:0;right:0;top:calc(100dvh - 56px);height:56px;background:#000;z-index:2147483647';
+    document.body.append(bar);
+  });
+  await page.locator('m3e-bottom-sheet-trigger').click();
+  await expect(page.locator('m3e-bottom-sheet').first()).toHaveJSProperty('open', true);
+  const clean = page.locator('m3e-list-action', { hasText: 'Clean' });
+  const box = await clean.boundingBox();
+  const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  expect(hit).not.toBe('fake-toolbar');
+});
