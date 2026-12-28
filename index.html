@@ -80,11 +80,11 @@
         <button type="button" id="btnJumpToDescale" class="btn-xs hidden">Descale Guide ↗</button>
       </div>
 
-      <!-- Post-emptying lockout (countdown is aria-hidden; screen readers get start/end via #emptyingLockoutAnnounce) -->
+      <!-- Post-emptying lockout. Banner is not a live region; #emptyingLockoutAnnounce (sr-only, role=status) carries start/restore/end messages only. -->
       <div id="emptyingLockoutBanner" class="alert alert-warning hidden" style="margin-top:10px;">
         <strong>Machine blocked after emptying.</strong>
         Hardware blocks brewing (buttons and BLE) until the timer ends.
-        <span id="emptyingLockoutCountdown" class="mini-pill" aria-hidden="true">10:00</span>
+        <span id="emptyingLockoutCountdown" style="display:block; font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:4px;">10:00</span>
       </div>
       <p id="emptyingLockoutAnnounce" class="sr-only" role="status"></p>
     </section>

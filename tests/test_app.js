@@ -1871,7 +1871,7 @@ test('Feature [#17]: disconnect during 7 then a later 9 after reconnect does not
   assert.equal(h.getState().emptyingLockoutUntil, 0);
 });
 
-test('Feature [#17]: lockout overrides tank/slider text in state 9 but not busy state 7', () => {
+test('Feature [#17]: lockout overrides tank text in state 9 but not busy state 7', () => {
   const h = createAppHarness();
   const el = h.getEl();
   sendMachineState(h, 7);
@@ -1885,7 +1885,8 @@ test('Feature [#17]: lockout overrides tank/slider text in state 9 but not busy 
 
 test('Feature [#17]: lockout restored on reload announces the blocked state to screen readers', () => {
   const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: String(Date.now() + 120000) } });
-  assert.match(h.getEl().emptyingLockoutAnnounce.textContent, /10 minutes/);
+  assert.match(h.getEl().emptyingLockoutAnnounce.textContent, /^Machine blocked for 2 minutes after emptying/);
+  assert.doesNotMatch(INDEX_HTML, /id="emptyingLockoutCountdown"[^>]*aria-hidden/, 'countdown must not carry aria-hidden');
 });
 
 test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide with required copy', () => {
