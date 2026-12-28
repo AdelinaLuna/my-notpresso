@@ -121,10 +121,71 @@ export function classicUi(page, machine) {
       await byId('inputCustomRecipeName').fill(name);
       await byId('btnSaveCustom').click();
     },
+    async updateCustom() {
+      await byId('btnUpdateCustom').click();
+    },
+    async expectUpdateOffered(offered) {
+      await expect(byId('btnUpdateCustom'))[offered ? 'toBeVisible' : 'toBeHidden']();
+    },
+    async brewCustom() {
+      await byId('btnBrewCustom').click();
+    },
+    async swapCustomStages() {
+      await byId('btnSwapCustomStages').click();
+    },
+    async expectStageOrder(first) {
+      await expect(page.locator('#customStagesList > [data-stage]').first()).toHaveAttribute('data-stage', first);
+    },
+    async loadGreatAmericano() {
+      await byId('btnLoadGreatAmericano').click();
+    },
+    async setCustomTemp(stage, code) {
+      await page.locator(`.temp-btn-${stage}[data-temp="${code}"]`).click();
+    },
+    async stepCustom(kind, direction) {
+      const delta = (kind === 'coffee' ? 1 : 5) * (direction === 'more' ? 1 : -1);
+      await page.locator(`.btn-step[data-target="${kind}"][data-delta="${delta}"]`).click();
+    },
+    async arrowDownCustom(kind) {
+      await byId(kind === 'coffee' ? 'sliderCoffeeMl' : 'sliderWaterMl').press('ArrowLeft');
+    },
+    async quickVolume(kind, ml) {
+      await page.locator(`#tab-custom .chip-btn[data-${kind}="${ml}"]`).click();
+    },
+    async expectCustomAmounts(coffeeMl, waterMl) {
+      await expect(byId('valCoffeeMl')).toHaveText(`${coffeeMl} ml`);
+      await expect(byId('valWaterMl')).toHaveText(`${waterMl} ml`);
+    },
+    async expectCustomSummary({ total, profile, action }) {
+      await expect(byId('valTotalMl')).toHaveText(total);
+      await expect(byId('valRatio')).toHaveText(profile);
+      await expect(byId('btnBrewCustomLabel')).toHaveText(action);
+    },
+    async expectCustomName(name) {
+      await expect(byId('inputCustomRecipeName')).toHaveValue(name);
+    },
 
-    // Bloom tab
+    // Bloom tab: one form serves every cycle, so the card argument of the new UI is ignored.
+    async applyCycle(template) {
+      await byId({ cleaning: 'btnPresetCleaning', bloomEspresso: 'btnPresetBloomEsp', bloomLungo: 'btnPresetBloomLungo' }[template]).click();
+    },
+    async expectCycle(card, [phase1Ml, waitSec, phase2Ml]) {
+      await expect(byId('valBloomPhase1Ml')).toHaveText(`${phase1Ml} ml`);
+      await expect(byId('valBloomWaitSec')).toHaveText(`${waitSec} sec`);
+      await expect(byId('valBloomPhase2Ml')).toHaveText(`${phase2Ml} ml`);
+    },
+    async setCycleWait(card, seconds) {
+      await page.locator(`.chip-btn[data-bloomwait="${seconds}"]`).click();
+    },
     async startTwoStageBloom() {
       await byId('btnStartTwoStageMacro').click();
+    },
+    async startWaterPause() {
+      await byId('btnStartWaterPauseCycle').click();
+    },
+    async saveCycle(card, name) {
+      await byId('inputBloomRecipeName').fill(name);
+      await byId('btnSaveBloomRecipe').click();
     },
 
     // Saved tab

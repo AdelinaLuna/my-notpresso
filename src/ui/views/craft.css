@@ -1,1 +1,28 @@
-/* craft view styles. */
+/* Craft view: custom builder, bloom and cleaning cards. */
+[data-view="craft"] { display: flex; flex-direction: column; gap: 16px; }
+.craft-builder, .craft-cycle { scroll-margin-top: 96px; } /* clear of the sticky app bar */
+.craft-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.craft-card :is(h2, h3, p, dl, dd, ol) { margin: 0; }
+.craft-card h3 { font-size: 0.875rem; font-weight: 500; }
+.craft-card m3e-form-field, .craft-card m3e-slider { width: 100%; }
+.craft-hint { font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+.craft-americano { align-self: flex-start; }
+.craft-stages, .craft-stage { display: flex; flex-direction: column; gap: 8px; }
+.craft-swap { align-self: center; }
+.craft-badge { padding: 2px 8px; border-radius: 999px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); font-size: 0.75rem; }
+.craft-stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.craft-card output { color: var(--md-sys-color-primary); white-space: nowrap; }
+.craft-stepper output { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.craft-label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.875rem; }
+.craft-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; border-radius: 12px; background: var(--md-sys-color-surface-container); }
+.craft-summary dt { font-size: 0.75rem; color: var(--md-sys-color-on-surface-variant); }
+.craft-summary dd { font-weight: 500; }
+.craft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.craft-actions m3e-button { flex: 1 1 auto; }
+.craft-methods { padding-inline-start: 20px; line-height: 1.5; }
+.craft-cycle m3e-expansion-panel {
+  --m3e-expansion-panel-content-padding: 0;
+  --m3e-expansion-header-padding-left: 0;
+  --m3e-expansion-header-padding-right: 0;
+}
+@media (max-height: 500px) { .craft-builder, .craft-cycle { scroll-margin-top: 80px; } }

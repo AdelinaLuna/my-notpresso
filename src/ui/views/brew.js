@@ -17,15 +17,15 @@ const stageText = (kind, ml, temp) => `${ml}ml ${kind} ${getShortTempLabel(temp)
 const splitText = (coffee, water) => `Split: coffee ${coffee} / water ${water}`;
 
 /** A segmented temperature choice. `onPick` gets the segment's value as a string. */
-function segments(label, options, onPick) {
+export function segments(label, options, onPick) {
   return h('m3e-segmented-button', { 'aria-label': label, onchange: (event) => onPick(event.target.value) },
     ...options.map(([value, text, title]) => h('m3e-button-segment', { value, title, 'aria-label': title }, text)));
 }
-const check = (group, value) => {
+export const check = (group, value) => {
   for (const segment of group.querySelectorAll('m3e-button-segment')) segment.checked = segment.getAttribute('value') === String(value);
 };
-const tempOptions = () => TEMPS.map((t) => [String(t), getShortTempLabel(t), getTempLabel(t)]);
-const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+export const tempOptions = () => TEMPS.map((t) => [String(t), getShortTempLabel(t), getTempLabel(t)]);
+export const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 
 function presetCard(ctx, key, onToggle) {
   const { state } = ctx;

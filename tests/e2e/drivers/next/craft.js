@@ -1,7 +1,93 @@
-import { notPorted } from './not-ported.js';
+import { expect } from '@playwright/test';
 
-export const craft = () => notPorted(40, [
-  'setCustomAmounts',
-  'saveCustom',
-  'startTwoStageBloom',
-]);
+export function craft(page) {
+  const builder = page.locator('.craft-builder');
+  const card = (name) => page.locator(`.craft-cycle[data-cycle="${name}"]`);
+  const stage = (kind) => builder.locator(`.craft-stage[data-stage="${kind}"]`);
+  const thumb = (kind) => stage(kind).locator('m3e-slider-thumb');
+  const segment = (group, value) => group.locator(`m3e-button-segment[value="${value}"]`);
+  const cardOf = { cleaning: 'cleaning', bloomEspresso: 'bloom', bloomLungo: 'bloom' };
+  const name = builder.getByLabel('Recipe name');
+
+  return {
+    // As a user reaches any amount: 0, then + to the minimum, then the arrow keys.
+    async setCustomAmounts(coffeeMl, waterMl) {
+      for (const [kind, ml, min, step] of [['coffee', coffeeMl, 15, 1], ['water', waterMl, 25, 1]]) {
+        await stage(kind).locator('.craft-chip[data-ml="0"]').click();
+        if (!ml) continue;
+        await stage(kind).locator('.craft-more').click();
+        await thumb(kind).focus();
+        for (let at = min; at < ml; at += step) await thumb(kind).press('ArrowRight');
+      }
+    },
+    async saveCustom(text) {
+      await name.fill(text);
+      await builder.locator('.craft-save').click();
+    },
+    async updateCustom() {
+      await builder.locator('.craft-update').click();
+    },
+    async expectUpdateOffered(offered) {
+      await expect(builder.locator('.craft-update'))[offered ? 'toBeVisible' : 'toBeHidden']();
+    },
+    async brewCustom() {
+      await builder.locator('.craft-brew').click();
+    },
+    async swapCustomStages() {
+      await builder.locator('.craft-swap').click();
+    },
+    async expectStageOrder(first) {
+      await expect(builder.locator('.craft-stage').first()).toHaveAttribute('data-stage', first);
+    },
+    async loadGreatAmericano() {
+      await builder.locator('.craft-americano').click();
+    },
+    async setCustomTemp(kind, code) {
+      await segment(stage(kind).locator('m3e-segmented-button'), code).click();
+    },
+    async stepCustom(kind, direction) {
+      await stage(kind).locator(`.craft-${direction}`).click();
+    },
+    async arrowDownCustom(kind) {
+      await thumb(kind).focus();
+      await thumb(kind).press('ArrowLeft');
+    },
+    async quickVolume(kind, ml) {
+      await stage(kind).locator(`.craft-chip[data-ml="${ml}"]`).click();
+    },
+    async expectCustomAmounts(coffeeMl, waterMl) {
+      await expect(stage('coffee').locator('output')).toHaveText(`${coffeeMl} ml`);
+      await expect(stage('water').locator('output')).toHaveText(`${waterMl} ml`);
+    },
+    async expectCustomSummary({ total, profile, action }) {
+      await expect(builder.locator('.craft-total')).toHaveText(total);
+      await expect(builder.locator('.craft-profile')).toHaveText(profile);
+      await expect(builder.locator('.craft-brew')).toHaveText(action);
+    },
+    async expectCustomName(text) {
+      await expect(name).toHaveValue(text);
+    },
+
+    async applyCycle(template) {
+      await card(cardOf[template]).locator(`.craft-template[data-template="${template}"]`).click();
+    },
+    async expectCycle(which, [phase1Ml, waitSec, phase2Ml]) {
+      const outputs = card(which).locator('output');
+      await expect(outputs).toHaveText([`${phase1Ml} ml`, `${waitSec} sec`, `${phase2Ml} ml`]);
+      await expect(card(which)).toBeInViewport();
+    },
+    async setCycleWait(which, seconds) {
+      await card(which).locator(`.craft-chip[data-sec="${seconds}"]`).click();
+    },
+    async startTwoStageBloom(which = 'cleaning') {
+      await card(which).locator('.craft-macro').click();
+    },
+    async startWaterPause(which) {
+      await card(which).locator('.craft-pause').click();
+    },
+    async saveCycle(which, text) {
+      await card(which).getByLabel('Cycle name').fill(text);
+      await card(which).locator('.craft-save').click();
+    },
+  };
+}
