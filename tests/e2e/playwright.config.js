@@ -26,7 +26,7 @@ export default defineConfig({
     },
     {
       name: 'cover',
-      use: { viewport: { width: 260, height: 512 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+      use: { viewport: { width: 360, height: 374 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     },
   ],
 });
