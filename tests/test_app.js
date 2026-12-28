@@ -12,13 +12,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const INDEX_HTML = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
+const PROTOCOL_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/protocol.js'), 'utf8');
+// vm runs classic scripts: strip module syntax and load protocol + app into one global scope.
+const APP_SCRIPT = [PROTOCOL_JS, APP_JS]
+  .map((src) => src.replace(/^export (?=const |function )/gm, '').replace(/^import \{[^}]*\} from '[^']+';$/m, ''))
+  .join('\n');
 const SW_JS = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
 const DOC_PAIRING = fs.readFileSync(
   path.join(ROOT_DIR, 'documentation/02-pairing-and-authentication-internals.md'),
@@ -422,7 +427,7 @@ function createAppHarness(options = {}) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(APP_JS, context);
+  vm.runInContext(APP_SCRIPT, context);
 
   // Trigger DOMContentLoaded boot listener unless caller opts out
   if (!options.skipBoot) {
@@ -836,6 +841,21 @@ test('Regression [#10 & #12]: No flutter_src / dead stubs; delegated listeners d
   let pAsset;
   await swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/app.js', mode: 'no-cors' }, respondWith: p => { pAsset = p; } });
   assert.equal((await pAsset).kind, 'net-err');
+});
+
+test('Feature [#36]: protocol module is a DOM-free ES module, imported by app.js and precached by sw.js', async () => {
+  const protocolPath = path.join(ROOT_DIR, 'src/core/protocol.js');
+  assert.ok(fs.existsSync(protocolPath), 'src/core/protocol.js exists');
+  const protocolSrc = fs.readFileSync(protocolPath, 'utf8');
+  assert.doesNotMatch(protocolSrc, /\b(document|window|localStorage|navigator)\b/, 'protocol module stays DOM-free');
+  assert.match(APP_JS, /import \{[^}]*\bBLE_UUIDS\b[^}]*\} from '\.\/src\/core\/protocol\.js';/, 'app.js imports BLE_UUIDS from the module');
+  assert.ok(SW_JS.includes("'./src/core/protocol.js'"), 'sw.js precaches the protocol module');
+
+  const mod = await import(pathToFileURL(protocolPath).href);
+  assert.equal(mod.BLE_UUIDS.CHAR_AUTH, '06aa3a41-f22a-11e3-9daa-0002a5d5c51b');
+  assert.equal(mod.convertDbHash32ToBleKey16('02c15f832a8644375a264bd1fb3fb1e8'), '802C15F832A86443');
+  assert.equal(mod.bytesToHexNoSpaces(mod.buildProgrammedBrewPayload(0x05, 0x02, 900)), '03050704000003840205');
+  assert.equal(mod.PRESET_DRINK_DEFAULTS.lungo.coffeeMl, 110);
 });
 
 test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, and deletes only its own old caches', async () => {
