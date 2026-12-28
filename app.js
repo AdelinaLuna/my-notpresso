@@ -4338,11 +4338,12 @@ async function forceAppCacheUpdate() {
   try {
     if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(r => r.unregister()));
+      // Keep the /next/ (M3) registration; it owns its own cache.
+      await Promise.all(regs.filter(r => !r.scope.endsWith('/next/')).map(r => r.unregister()));
     }
     if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
       const keys = await caches.keys();
-      await Promise.all(keys.map(k => caches.delete(k)));
+      await Promise.all(keys.filter(k => !k.startsWith('notpresso-next-')).map(k => caches.delete(k)));
     }
     if (typeof fetch === 'function') {
       await Promise.all(['./', './index.html', './app.js', './styles.css', './manifest.json'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
