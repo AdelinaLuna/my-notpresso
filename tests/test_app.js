@@ -21,9 +21,11 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const INDEX_HTML = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
 const PROTOCOL_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/protocol.js'), 'utf8');
-// vm runs classic scripts: strip module syntax and load protocol + app into one global scope.
-const APP_SCRIPT = [PROTOCOL_JS, APP_JS]
-  .map((src) => src.replace(/^export (?=const |function )/gm, '').replace(/^import \{[^}]*\} from '[^']+';$/m, ''))
+const STORE_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/store.js'), 'utf8');
+const BLE_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/ble.js'), 'utf8');
+// vm runs classic scripts: strip module syntax and load core modules + app into one global scope.
+const APP_SCRIPT = [PROTOCOL_JS, STORE_JS, BLE_JS, APP_JS]
+  .map((src) => src.replace(/^export (?=const |function )/gm, '').replace(/^import [^;]*? from '[^']+';$/gm, ''))
   .join('\n');
 const SW_JS = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
 const DOC_PAIRING = fs.readFileSync(
@@ -857,6 +859,46 @@ test('Feature [#36]: protocol module is a DOM-free ES module, imported by app.js
   assert.equal(mod.convertDbHash32ToBleKey16('02c15f832a8644375a264bd1fb3fb1e8'), '802C15F832A86443');
   assert.equal(mod.bytesToHexNoSpaces(mod.buildProgrammedBrewPayload(0x05, 0x02, 900)), '03050704000003840205');
   assert.equal(mod.PRESET_DRINK_DEFAULTS.lungo.coffeeMl, 110);
+});
+
+test('Feature [#37]: store and BLE modules are DOM-free, imported by app.js and precached by sw.js', async () => {
+  for (const rel of ['src/core/store.js', 'src/core/ble.js']) {
+    const modPath = path.join(ROOT_DIR, rel);
+    assert.ok(fs.existsSync(modPath), `${rel} exists`);
+    assert.doesNotMatch(fs.readFileSync(modPath, 'utf8'), /\b(document|window|localStorage|navigator|alert)\b/, `${rel} stays DOM-free`);
+    assert.ok(SW_JS.includes(`'./${rel}'`), `sw.js precaches ${rel}`);
+  }
+  assert.match(APP_JS, /import \{[^}]*\bstate\b[^}]*\} from '\.\/src\/core\/store\.js';/, 'app.js imports state from the store');
+  assert.match(APP_JS, /import \{[^}]*\bcreateBle\b[^}]*\} from '\.\/src\/core\/ble\.js';/, 'app.js imports createBle from the BLE module');
+  assert.doesNotMatch(APP_JS, /^const state = \{/m, 'state is defined only in the store module');
+
+  const store = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/store.js')).href);
+  const saved = new Map();
+  const storage = {
+    getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+    setItem: (k, v) => { saved.set(k, String(v)); },
+    removeItem: (k) => { saved.delete(k); }
+  };
+  store.writeStoredAuthKey(storage, '823456789ABCDEF0');
+  assert.equal(saved.get('notpresso_auth_key'), '823456789ABCDEF0', 'auth key keeps its storage key');
+  assert.equal(store.readStoredAuthKey(storage), '823456789ABCDEF0');
+
+  assert.equal(store.loadSavedRecipes(storage).length, store.DEFAULT_FAVORITE_RECIPES.length, 'first load seeds curated favorites');
+  assert.ok(saved.has('notpresso_saved_recipes_v3'), 'seeded favorites persist under the v3 key');
+  saved.set('notpresso_saved_recipes_v3', '{broken');
+  assert.equal(store.loadSavedRecipes(storage).length, store.DEFAULT_FAVORITE_RECIPES.length, 'corrupt library falls back to defaults');
+
+  store.writeMachineDialVolumes(storage, { 0: 25, 1: 40 });
+  assert.equal(saved.get('notpresso_machine_dial_v2'), '{"0":25,"1":40}');
+  assert.deepEqual(store.readMachineDialVolumes(storage), { 0: 25, 1: 40 });
+
+  store.writeEmptyingLockout(storage, 12345);
+  assert.equal(store.readEmptyingLockout(storage), '12345');
+  store.clearEmptyingLockout(storage);
+  assert.equal(store.readEmptyingLockout(storage), null);
+
+  const ble = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/ble.js')).href);
+  assert.equal(typeof ble.createBle, 'function', 'ble.js exports createBle');
 });
 
 test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, and deletes only its own old caches', async () => {

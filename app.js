@@ -12,6 +12,9 @@ import {
   parseStockThresholdBytes, parseFaultRecordBytes, parseCupVolumeMl, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
+import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readStoredAuthKey, writeStoredAuthKey, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
+import { createBle } from './src/core/ble.js';
+
 const APP_VERSION = '0.14.14';
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -59,79 +62,6 @@ const CONDITION_NOT_FULFILLED_REASONS = {
   0x12: 'Capsule not changed — open & close the slider to insert a fresh capsule!'
 };
 
-
-// 2. Application State
-const state = {
-  isConnected: false,
-  isScanning: false,
-  device: null,
-  server: null,
-  characteristics: new Map(),
-
-  // Presets tab temperature & per-card ad-hoc tweaks (TemperatureConversion: 1=LOW/Warm, 0=MEDIUM/Hot, 2=HIGH/Max)
-  selectedTemp: 0,
-  expandedPresetDrink: null,
-  presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)),
-
-  // Custom Recipe Builder state
-  customTemp: 0,
-  customSplitTemp: true,
-  customCoffeeTemp: 2, // Default Max 90°C for Coffee stage
-  customWaterTemp: 1,  // Default Warm 80°C for Water stage
-  customSequence: 'coffee-first',
-  customCoffeeMl: 40,
-  customWaterMl: 160,
-
-  // Bloom & Cleaning Capsule Lab state
-  bloomPhase1Ml: 40,
-  bloomWaitSec: 60,
-  bloomPhase2Ml: 130,
-  bloomTemp: 2,
-
-  // Active Brew / Multi-stage / Soak state
-  isBrewing: false,
-  brewInterval: null,
-  brewDurationSec: 30,
-  brewStartTime: 0,
-  lastBrewTemp: 0,
-  postBrewInterval: null,
-  postBrewRemainingSec: 0,
-  activeWorkflow: null, // null | 'two-stage-split' | 'water-pause-soak' | 'two-stage-bloom' | 'system-rinse'
-  workflowStage: 0,
-  soakInterval: null,
-  soakRemainingSec: 0,
-  clampTimeoutRemainingSec: 300,
-
-  // Telemetry state
-  machineState: 2,
-  waterTankEmpty: false,
-  capsuleContainerFull: false,
-  descalingNeeded: false,
-  waterHardnessLevel: 3,
-  sliderOpen: false,
-  obstacleDetected: false,
-  errorPresent: false,
-  capsuleStockLow: false,
-  pairingKeyStateByte: -1,
-  capsuleStock: null,
-  capsuleStockThreshold: null,
-  selectedErrorSlot: 0,
-  lastErrorRecord: null,
-  machineDialVolumes: { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 },
-  lastCupTargetIdx: null,
-  lastTelematicsTitle: null,
-  emptyingLockoutUntil: 0,
-  serialNumber: '--',
-  firmwareVersion: '--',
-
-  descaleStep: 1,
-  descaleDone: false,
-
-  savedRecipes: [],
-  recipeTempOverrides: {}, // Transient per-cup temperature overrides keyed by recipe.id: 1 (80°C), 0 (85°C), 2 (90°C), or 'split'
-  editingRecipeId: null,
-  renamingRecipeIndex: null
-};
 
 // 3. DOM Elements Cache
 const el = {
@@ -389,236 +319,40 @@ function normalizeAuthKeyInput(rawInput) {
 }
 
 function getStoredAuthKey() {
-  const stored = localStorage.getItem('notpresso_auth_key');
+  const stored = readStoredAuthKey(localStorage);
   return stored ? normalizeAuthKeyInput(stored) : DEFAULT_AUTH_KEY;
 }
 
 function setStoredAuthKey(hexStr) {
   const normalized = normalizeAuthKeyInput(hexStr);
-  localStorage.setItem('notpresso_auth_key', normalized);
+  writeStoredAuthKey(localStorage, normalized);
   return normalized;
 }
 
-// 6. Curated Favorites & Library Persistence (from Nespresso App setup + advanced cycles)
-const DEFAULT_FAVORITE_RECIPES = [
-  {
-    id: 'fav-water-lungo-extra-hot',
-    name: 'Water Lungo Extra Hot',
-    kind: 'custom',
-    coffeeMl: 0,
-    waterMl: 270,
-    splitTemp: false,
-    temp: 2, // Extra Hot ~90°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-water-lazy-hot-pots',
-    name: 'Water Lazy Hot Pots',
-    kind: 'custom',
-    coffeeMl: 0,
-    waterMl: 200,
-    splitTemp: false,
-    temp: 2, // Extra Hot ~90°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-espresso-long-americano',
-    name: 'Espresso Long Americano',
-    kind: 'custom',
-    coffeeMl: 40,
-    waterMl: 160,
-    splitTemp: false,
-    temp: 2, // Extra Hot ~90°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-espresso-medium-americano',
-    name: 'Espresso Medium Americano',
-    kind: 'custom',
-    coffeeMl: 40,
-    waterMl: 120,
-    splitTemp: false,
-    temp: 0, // Hot ~85°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-espresso-short-americano',
-    name: 'Espresso Short Americano',
-    kind: 'custom',
-    coffeeMl: 40,
-    waterMl: 70,
-    splitTemp: false,
-    temp: 1, // Warm ~80°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-ristretto-lungo-americano',
-    name: 'Ristretto Lungo Americano',
-    kind: 'custom',
-    coffeeMl: 25,
-    waterMl: 115,
-    splitTemp: false,
-    temp: 0, // Hot ~85°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-ristretto-medium-american',
-    name: 'Ristretto Medium American',
-    kind: 'custom',
-    coffeeMl: 25,
-    waterMl: 85,
-    splitTemp: false,
-    temp: 0, // Hot ~85°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-ristretto-short-americano',
-    name: 'Ristretto Short Americano',
-    kind: 'custom',
-    coffeeMl: 25,
-    waterMl: 55,
-    splitTemp: false,
-    temp: 1, // Warm ~80°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'fav-cleaning-capsules',
-    name: 'Cleaning Capsules',
-    kind: 'custom',
-    coffeeMl: 130,
-    waterMl: 0,
-    splitTemp: false,
-    temp: 2, // Extra Hot ~90°C
-    seq: 'coffee-first'
-  },
-  {
-    id: 'preset-great-americano',
-    name: 'Great Americano XL (Split-Temp)',
-    kind: 'custom',
-    coffeeMl: 40,
-    waterMl: 160,
-    splitTemp: true,
-    coffeeTemp: 2, // Extra Hot 90°C
-    waterTemp: 1,  // Warm 80°C
-    temp: 0,
-    seq: 'coffee-first'
-  },
-  {
-    id: 'preset-cleaning-capsule-soak',
-    name: 'Cleaning Capsule (40ml → 60s → 130ml)',
-    kind: 'bloom',
-    phase1Ml: 40,
-    waitSec: 60,
-    phase2Ml: 130,
-    temp: 2,
-    mode: 'water-pause'
-  },
-  {
-    id: 'preset-bloom-espresso',
-    name: 'Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)',
-    kind: 'bloom',
-    phase1Ml: 15,
-    waitSec: 10,
-    phase2Ml: 30,
-    temp: 2,
-    mode: 'water-pause'
-  }
-];
-
-function loadSavedRecipes() {
-  try {
-    const raw = localStorage.getItem('notpresso_saved_recipes_v3');
-    if (raw) {
-      state.savedRecipes = JSON.parse(raw);
-    } else {
-      state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
-      persistSavedRecipes();
-    }
-  } catch (e) {
-    state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
-  }
-}
-
+// 6. Saved library persistence (state and storage live in src/core/store.js)
 function persistSavedRecipes() {
-  localStorage.setItem('notpresso_saved_recipes_v3', JSON.stringify(state.savedRecipes));
+  saveSavedRecipes(localStorage, state.savedRecipes);
 }
 
-// 7. BLE Read / Write / Connect Abstraction
-let gattQueue = Promise.resolve();
-const notifyHandlers = new Map();
-function enqueueGattOp(fn) {
-  const next = gattQueue.then(fn, fn);
-  gattQueue = next.catch(() => {});
-  return next;
-}
+// 7. BLE Read / Write / Connect (Web Bluetooth I/O lives in src/core/ble.js)
+const ble = createBle({
+  state,
+  log: (msg, type) => log(msg, type),
+  sleep: (ms) => sleep(ms),
+  getBluetooth: () => navigator.bluetooth,
+  warnUser: (msg) => alert(msg),
+  toast: (msg) => showToast(msg),
+  render: () => updateConnectionUI(),
+  onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes),
+  onDisconnected: () => onDisconnected(),
+  authenticate: (forceOnboarding) => performAuthHandshake(forceOnboarding),
+  afterConnect: () => readInitialTelemetry()
+});
 
-async function runBleWithRetry(op, label, maxAttempts = 4) {
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await op();
-    } catch (err) {
-      const msg = (err && err.message) || '';
-      if (!/already in progress/i.test(msg) || attempt === maxAttempts) throw err;
-      const waitMs = 250 * attempt;
-      log(`[DEBUG-ble] Retry ${attempt}/${maxAttempts - 1} (${label}) in ${waitMs}ms after: ${msg}`, 'warn');
-      await sleep(waitMs);
-    }
-  }
-}
-
-async function writeBleCharacteristic(uuid, uint8Bytes) {
-  return enqueueGattOp(() => runBleWithRetry(async () => {
-    const ch = state.characteristics.get(uuid);
-    if (!ch) throw new Error(`Characteristic ${uuid.substring(4, 8)} not available`);
-    if (ch.writeValueWithResponse) {
-      await ch.writeValueWithResponse(uint8Bytes);
-    } else {
-      await ch.writeValue(uint8Bytes);
-    }
-  }, `TX ${uuid.substring(4, 8)}`));
-}
-
-async function readBleCharacteristic(uuid) {
-  return enqueueGattOp(() => runBleWithRetry(async () => {
-    const ch = state.characteristics.get(uuid);
-    if (!ch) throw new Error(`Characteristic ${uuid.substring(4, 8)} not available`);
-    const val = await ch.readValue();
-    return new Uint8Array(val.buffer);
-  }, `RX ${uuid.substring(4, 8)}`));
-}
-
-const BLE_SERVICE_GROUPS = [
-  {
-    serviceUuid: BLE_UUIDS.SERVICE_AUTH,
-    chars: [BLE_UUIDS.CHAR_MACHINE_INFO, BLE_UUIDS.CHAR_SERIAL, BLE_UUIDS.CHAR_AUTH, BLE_UUIDS.CHAR_AUTH_TYPE, BLE_UUIDS.CHAR_TX_LEVEL]
-  },
-  {
-    serviceUuid: BLE_UUIDS.SERVICE_BREW,
-    chars: [BLE_UUIDS.CHAR_MACHINE_STATUS, BLE_UUIDS.CHAR_SLIDER, BLE_UUIDS.CHAR_SCHEDULE, BLE_UUIDS.CHAR_COMMAND, BLE_UUIDS.CHAR_CMD_RESPONSE]
-  },
-  {
-    serviceUuid: BLE_UUIDS.SERVICE_ERROR,
-    chars: [BLE_UUIDS.CHAR_ERROR_SELECT, BLE_UUIDS.CHAR_ERROR_INFO]
-  },
-  {
-    serviceUuid: BLE_UUIDS.SERVICE_CUP_SIZE,
-    chars: [BLE_UUIDS.CHAR_CUP_TARGET, BLE_UUIDS.CHAR_CUP_VOLUME, BLE_UUIDS.CHAR_USER_SETTINGS]
-  },
-  {
-    serviceUuid: BLE_UUIDS.SERVICE_STOCK,
-    chars: [BLE_UUIDS.CHAR_STOCK, BLE_UUIDS.CHAR_STOCK_THRESHOLD]
-  }
-];
-
-function clearCharacteristicListeners() {
-  state.characteristics.forEach((ch, uuid) => {
-    const handler = notifyHandlers.get(uuid);
-    if (handler && typeof ch.removeEventListener === 'function') {
-      ch.removeEventListener('characteristicvaluechanged', handler);
-    }
-  });
-  state.characteristics.clear();
-}
+function writeBleCharacteristic(uuid, uint8Bytes) { return ble.write(uuid, uint8Bytes); }
+function readBleCharacteristic(uuid) { return ble.read(uuid); }
+function clearCharacteristicListeners() { ble.clearListeners(); }
+function discoverAllCharacteristics(server, opts) { return ble.discoverAll(server, opts); }
 
 async function connectBle() {
   if (state.isConnected) {
@@ -626,177 +360,7 @@ async function connectBle() {
     return;
   }
   if (state.isScanning) return;
-
-  if (!navigator.bluetooth) {
-    alert('Web Bluetooth API is not available in this browser. Please use Chrome on Android/Desktop.');
-    return;
-  }
-
-  try {
-    state.isScanning = true;
-    updateConnectionUI();
-    log('Scanning for Nespresso Expert EN 350.G...', 'info');
-
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [
-        { namePrefix: 'Expert' },
-        { namePrefix: 'Nespresso' },
-        { services: [BLE_UUIDS.SERVICE_AUTH] },
-        { services: [BLE_UUIDS.SERVICE_BREW] }
-      ],
-      optionalServices: [
-        BLE_UUIDS.SERVICE_AUTH,
-        BLE_UUIDS.SERVICE_BREW,
-        BLE_UUIDS.SERVICE_ERROR,
-        BLE_UUIDS.SERVICE_CUP_SIZE,
-        BLE_UUIDS.SERVICE_STOCK
-      ]
-    });
-
-    if (state.device && state.device !== device) {
-      if (typeof state.device.removeEventListener === 'function') {
-        state.device.removeEventListener('gattserverdisconnected', onDisconnected);
-      }
-      if (state.device.gatt && state.device.gatt.connected) {
-        try { state.device.gatt.disconnect(); } catch (_) {}
-      }
-    }
-    state.device = device;
-    if (typeof device.removeEventListener === 'function') {
-      device.removeEventListener('gattserverdisconnected', onDisconnected);
-    }
-    device.addEventListener('gattserverdisconnected', onDisconnected);
-
-    log(`Selected "${device.name || 'Nespresso Expert'}". Connecting GATT...`, 'info');
-    const server = await runBleWithRetry(() => device.gatt.connect(), 'gatt.connect');
-    state.server = server;
-    clearCharacteristicListeners();
-
-    // Authenticate Service 1 before discovering other services or writing CCCD notifications (Edge/WinRT + SDK order)
-    await discoverServiceGroup(server, BLE_SERVICE_GROUPS[0]);
-    if (device.gatt.connected === false || !state.characteristics.has(BLE_UUIDS.CHAR_AUTH)) {
-      throw new Error('GATT disconnected before Service 1910 auth was ready');
-    }
-    await performAuthHandshake(false);
-
-    for (const grp of BLE_SERVICE_GROUPS.slice(1)) {
-      await discoverServiceGroup(server, grp);
-    }
-    await subscribeAllNotifications();
-
-    state.isConnected = true;
-    state.isScanning = false;
-    updateConnectionUI();
-    showToast(`Connected to ${device.name || 'Expert EN 350.G'}`);
-
-    // Read initial diagnostics before releasing connect flow
-    await readInitialTelemetry();
-  } catch (err) {
-    const gattConnected = Boolean(state.device && state.device.gatt && state.device.gatt.connected);
-    const errMsg = (err && err.message) || String(err);
-    const errLabel = err && err.name && err.name !== 'Error' ? `${err.name}: ${errMsg}` : errMsg;
-
-    if (/already in progress/i.test(errMsg) && gattConnected) {
-      const chAuth = state.characteristics.get(BLE_UUIDS.CHAR_AUTH);
-      const authProps = (chAuth && chAuth.properties) || {};
-      const chInfo = state.characteristics.get(BLE_UUIDS.CHAR_MACHINE_INFO);
-      let probeNote = '3a21 missing';
-      if (chInfo && typeof chInfo.readValue === 'function') {
-        try {
-          const val = await chInfo.readValue();
-          probeNote = `3a21 OK (${val && val.buffer ? val.buffer.byteLength : 0}B)`;
-        } catch (probeErr) {
-          probeNote = `3a21 failed: ${(probeErr && probeErr.message) || probeErr}`;
-        }
-      }
-      log(`[DEBUG-ble] Auth fail probe: 3a41(write=${Boolean(authProps.write)}, wnr=${Boolean(authProps.writeWithoutResponse)}), ${probeNote}`, 'warn');
-    }
-
-    clearCharacteristicListeners();
-    if (state.device) {
-      if (typeof state.device.removeEventListener === 'function') {
-        state.device.removeEventListener('gattserverdisconnected', onDisconnected);
-      }
-      if (gattConnected && state.device.gatt && typeof state.device.gatt.disconnect === 'function') {
-        try { state.device.gatt.disconnect(); } catch (_) {}
-      }
-    }
-    state.server = null;
-    state.isConnected = false;
-    state.isScanning = false;
-    updateConnectionUI();
-    log(`Connection error: ${errLabel} (gattConnected=${gattConnected})`, 'err');
-    if (/already in progress/i.test(errMsg)) {
-      log('WinRT/Edge BLE hint: toggle Windows Bluetooth off/on or test in Chrome (Android Phone URL also logs here).', 'warn');
-    }
-    showToast(`Connection failed: ${errMsg}`);
-  }
-}
-
-async function subscribeCharacteristicNotify(uuid, ch) {
-  await enqueueGattOp(() => runBleWithRetry(() => ch.startNotifications(), `Notify ${uuid.substring(4, 8)}`));
-  let handler = notifyHandlers.get(uuid);
-  if (!handler) {
-    handler = (ev) => handleRawCharacteristicBytes(uuid, new Uint8Array(ev.target.value.buffer));
-    notifyHandlers.set(uuid, handler);
-  }
-  if (typeof ch.removeEventListener === 'function') {
-    ch.removeEventListener('characteristicvaluechanged', handler);
-  }
-  ch.addEventListener('characteristicvaluechanged', handler);
-  log(`Subscribed to notifications on ${uuid.substring(4, 8)}`, 'info');
-}
-
-async function discoverServiceGroup(server, grp) {
-  try {
-    const svc = await server.getPrimaryService(grp.serviceUuid);
-    for (const cUuid of grp.chars) {
-      try {
-        const ch = await svc.getCharacteristic(cUuid);
-        state.characteristics.set(cUuid, ch);
-      } catch (e) {
-        log(`Char ${cUuid.substring(4, 8)} note: ${e.message}`, 'warn');
-      }
-    }
-  } catch (e) {
-    log(`Service ${grp.serviceUuid.substring(4, 8)} note: ${e.message}`, 'warn');
-  }
-}
-
-async function subscribeAllNotifications() {
-  // Subscribe to live notifications on MachineStatus (3a12), Slider (3a22), CommandResponse (3a52)
-  for (const notifyUuid of [BLE_UUIDS.CHAR_MACHINE_STATUS, BLE_UUIDS.CHAR_SLIDER, BLE_UUIDS.CHAR_CMD_RESPONSE]) {
-    const ch = state.characteristics.get(notifyUuid);
-    if (!ch) {
-      log(`Notify ${notifyUuid.substring(4, 8)} skipped (characteristic missing)`, 'warn');
-      continue;
-    }
-    try {
-      await subscribeCharacteristicNotify(notifyUuid, ch);
-    } catch (e) {
-      log(`Notify ${notifyUuid.substring(4, 8)} note: ${e.message}`, 'warn');
-    }
-  }
-
-  // Subscribe to CupVolume (06aa3a24, prop=0x1a) only when characteristic supports notify
-  const cupVolChar = state.characteristics.get(BLE_UUIDS.CHAR_CUP_VOLUME);
-  if (cupVolChar && cupVolChar.properties && cupVolChar.properties.notify) {
-    try {
-      await subscribeCharacteristicNotify(BLE_UUIDS.CHAR_CUP_VOLUME, cupVolChar);
-    } catch (e) {
-      log(`Notify 3a24 note: ${e.message}`, 'warn');
-    }
-  }
-}
-
-async function discoverAllCharacteristics(server, { subscribe = true } = {}) {
-  clearCharacteristicListeners();
-  for (const grp of BLE_SERVICE_GROUPS) {
-    await discoverServiceGroup(server, grp);
-  }
-  if (subscribe) {
-    await subscribeAllNotifications();
-  }
+  return ble.connect();
 }
 
 async function performAuthHandshake(forceOnboarding = false) {
@@ -965,7 +529,6 @@ function updateStockThresholdDisplay(threshVal, syncInput = false) {
 }
 
 
-const MACHINE_DIAL_STORAGE_KEY = 'notpresso_machine_dial_v2';
 const DIAL_COFFEE_DRINK_MAP = { 0: 'ristretto', 1: 'espresso', 2: 'lungo', 3: 'americano' };
 const DIAL_COFFEE_CHIP_LABELS = { 0: 'Ristretto', 1: 'Espresso', 2: 'Lungo' };
 
@@ -980,29 +543,23 @@ function syncCupTargetOptionUI(targetIdx, volMl) {
 }
 
 function loadMachineDialVolumes() {
-  try {
-    const raw = localStorage.getItem(MACHINE_DIAL_STORAGE_KEY);
-    if (!raw) return false;
-    const saved = JSON.parse(raw);
-    if (!saved || typeof saved !== 'object') return false;
-    let loadedAny = false;
-    for (let i = 0; i <= 5; i += 1) {
-      if (typeof saved[i] === 'number') {
-        applyMachineCupTargetVolume(i, saved[i], false);
-        loadedAny = true;
-      }
+  const saved = readMachineDialVolumes(localStorage);
+  if (!saved) return false;
+  let loadedAny = false;
+  for (let i = 0; i <= 5; i += 1) {
+    if (typeof saved[i] === 'number') {
+      applyMachineCupTargetVolume(i, saved[i], false);
+      loadedAny = true;
     }
-    return loadedAny;
-  } catch (_) {
-    return false;
   }
+  return loadedAny;
 }
 
 function applyMachineCupTargetVolume(targetIdx, volMl, persist = true) {
   if (typeof volMl !== 'number' || Number.isNaN(volMl) || volMl < 10 || volMl > 500) return;
   if (state.machineDialVolumes) state.machineDialVolumes[targetIdx] = volMl;
   if (persist && state.machineDialVolumes) {
-    try { localStorage.setItem(MACHINE_DIAL_STORAGE_KEY, JSON.stringify(state.machineDialVolumes)); } catch (_) {}
+    writeMachineDialVolumes(localStorage, state.machineDialVolumes);
   }
 
   syncCupTargetOptionUI(targetIdx, volMl);
@@ -1292,9 +849,7 @@ function decodeCommandResponse(bytes) {
 }
 
 async function disconnectBle() {
-  if (state.device && state.device.gatt.connected) {
-    state.device.gatt.disconnect();
-  }
+  ble.disconnect();
   onDisconnected();
 }
 
@@ -2944,7 +2499,7 @@ function applyDialProfile(profileMap, activeBtn, toastText, persist = true) {
     }
   }
   if (persist && state.machineDialVolumes) {
-    try { localStorage.setItem(MACHINE_DIAL_STORAGE_KEY, JSON.stringify(state.machineDialVolumes)); } catch (_) {}
+    writeMachineDialVolumes(localStorage, state.machineDialVolumes);
   }
   if (activeBtn) {
     [el.btnProfileFactoryDefaults, el.btnProfileAppCalibration].filter(Boolean).forEach((btn) => {
@@ -3130,7 +2685,6 @@ function updateLedTelematicsBanner(statusObj) {
 
 // Post-emptying hardware lockout (manual p. 16): UI warning only, no BLE writes or button changes.
 const EMPTYING_LOCKOUT_MS = 10 * 60 * 1000;
-const EMPTYING_LOCKOUT_STORAGE_KEY = 'notpresso_emptying_lockout_until';
 let emptyingLockoutTimer = null;
 
 function isEmptyingLockoutActive() {
@@ -3144,20 +2698,19 @@ function emptyingLockoutAnnouncement(remainingMs) {
 
 function startEmptyingLockout() {
   state.emptyingLockoutUntil = Date.now() + EMPTYING_LOCKOUT_MS;
-  try { localStorage.setItem(EMPTYING_LOCKOUT_STORAGE_KEY, String(state.emptyingLockoutUntil)); } catch (_) {}
+  writeEmptyingLockout(localStorage, state.emptyingLockoutUntil);
   log('[Lockout] Emptying complete: machine blocked for 10 min', 'warn');
   el.emptyingLockoutAnnounce.textContent = emptyingLockoutAnnouncement(EMPTYING_LOCKOUT_MS);
   startEmptyingLockoutTicker();
 }
 
 function loadEmptyingLockout() {
-  let raw = null;
-  try { raw = localStorage.getItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+  const raw = readEmptyingLockout(localStorage);
   if (raw === null) return;
   const until = Number(raw);
   const remainingMs = until - Date.now();
   if (!Number.isFinite(until) || remainingMs <= 0 || remainingMs > EMPTYING_LOCKOUT_MS) {
-    try { localStorage.removeItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+    clearEmptyingLockout(localStorage);
     return;
   }
   state.emptyingLockoutUntil = until;
@@ -3184,7 +2737,7 @@ function tickEmptyingLockout() {
   clearInterval(emptyingLockoutTimer);
   emptyingLockoutTimer = null;
   state.emptyingLockoutUntil = 0;
-  try { localStorage.removeItem(EMPTYING_LOCKOUT_STORAGE_KEY); } catch (_) {}
+  clearEmptyingLockout(localStorage);
   el.emptyingLockoutBanner.classList.add('hidden');
   el.emptyingLockoutAnnounce.textContent = 'Emptying lockout ended. Brewing available again.';
   log('[Lockout] Emptying lockout ended', 'info');
@@ -4242,7 +3795,7 @@ window.addEventListener('DOMContentLoaded', () => {
     applyDialProfile(DIAL_PROFILE_APP, el.btnProfileAppCalibration, '', false);
   }
   initListeners();
-  loadSavedRecipes();
+  state.savedRecipes = loadSavedRecipes(localStorage);
   renderLibrary();
   renderFavoritesOnHome();
   syncCustomRecipeUI();

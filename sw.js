@@ -6,6 +6,8 @@ const ASSETS = [
   './styles.css',
   './app.js',
   './src/core/protocol.js',
+  './src/core/store.js',
+  './src/core/ble.js',
   './manifest.json',
   './icon.svg',
   './icon-m3.svg',
