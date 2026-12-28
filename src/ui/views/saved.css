@@ -1,1 +1,7 @@
-/* saved view styles. */
+/* saved view styles. The recipe cards are styled in brew.css. */
+.library .hint { margin: 0; }
+.library-count { font-size: 0.875rem; color: var(--md-sys-color-on-surface-variant); }
+.library-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.recipe-rename { margin-block: -8px; } /* a 40px button must not stretch the name's line */
+m3e-dialog.rename m3e-form-field { --m3e-form-field-width: 100%; margin-top: 8px; } /* room for the floating label */
+@media (max-height: 500px) { .library-help { display: none; } } /* cover screen: show a recipe instead */

@@ -18,6 +18,7 @@
 //   'temps'       a per-cup temperature pick in state.recipeTempOverrides changed
 //   'edit-recipe' { id }  from Saved or Brew; Craft loads that entry of state.savedRecipes (#39-#41).
 //                 The sender also calls ctx.showTab('craft').
+//   'new-recipe'    from Saved; Craft drops the entry it is editing. The sender calls ctx.showTab('craft').
 //   'open-manual' { section, page }  opens the manual there, e.g. { section: 'descaling', page: 19 }
 // Views may add their own. Handlers may be async; errors are logged and shown.
 //

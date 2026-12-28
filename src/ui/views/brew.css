@@ -31,12 +31,12 @@
 .section-head h2 { margin: 0; }
 .section-head m3e-button { margin-inline-start: auto; }
 .favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
-.favorite {
+.recipe-card {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; min-width: 0;
   padding: 12px 12px 12px 4px; border-radius: 12px; background: var(--md-sys-color-surface-container);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.favorite.is-dragging { background: var(--md-sys-color-surface-container-highest); box-shadow: 0 4px 12px rgb(0 0 0 / 35%); }
+.recipe-card.is-dragging { background: var(--md-sys-color-surface-container-highest); box-shadow: 0 4px 12px rgb(0 0 0 / 35%); }
 .drag-handle {
   grid-row: span 2; align-self: stretch; width: 32px; padding: 0; border: 0; background: none; border-radius: 8px;
   color: var(--md-sys-color-on-surface-variant); cursor: grab; touch-action: none;

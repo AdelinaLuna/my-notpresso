@@ -130,10 +130,15 @@ function presetCard(ctx, key, onToggle) {
   return { element, sync };
 }
 
-function favorites(ctx) {
+/**
+ * The saved recipes as reorderable cards, shared with the Saved view. `side(recipe)` sits beside the name,
+ * `actions(recipe)` follow Edit, and `detail` goes to recipeDetailText().
+ */
+export function recipeList(ctx, { itemClass, empty, detail, side, actions = () => [] }) {
   const { state } = ctx;
   const list = h('ul', { class: 'favorites' });
   let temps = []; // one updater per card, for temperature picks made here or in another view
+  const syncTemps = () => temps.forEach((update) => update());
 
   function card(recipe, idx) {
     const desc = h('span', { class: 'fav-desc' });
@@ -145,13 +150,13 @@ function favorites(ctx) {
     });
     temps.push(() => {
       check(group, effectiveRecipeTempMode(state, recipe, idx));
-      setText(desc, recipeDetailText(state, recipe, { splitText, includeTotal: false, compactSeq: false, fallbackIdx: idx }));
+      setText(desc, recipeDetailText(state, recipe, { splitText, ...detail, fallbackIdx: idx }));
     });
-    return h('li', { class: 'favorite', 'data-idx': idx },
+    return h('li', { class: `recipe-card ${itemClass}`, 'data-idx': idx },
       h('button', { type: 'button', class: 'drag-handle', 'aria-label': `Reorder ${recipe.name}: hold and drag, or use arrow keys` }, icon('drag')),
       h('div', { class: 'fav-info' },
         h('span', { class: 'fav-name' }, recipe.name),
-        h('span', { class: 'fav-vol' }, `${recipeTotalMl(recipe)} ml`),
+        side(recipe),
         desc),
       h('div', { class: 'fav-actions' },
         group,
@@ -159,21 +164,22 @@ function favorites(ctx) {
         h('m3e-icon-button', {
           class: 'fav-edit', 'aria-label': `Edit ${recipe.name} in Craft`,
           onclick: () => { ctx.emit('edit-recipe', { id: recipe.id }); ctx.showTab('craft'); }
-        }, icon('craft'))));
+        }, icon('craft')),
+        ...actions(recipe)));
   }
 
   function render() {
     temps = [];
     if (!state.savedRecipes.length) {
-      list.replaceChildren(h('li', { class: 'hint' }, 'No favorites yet. Add one in Craft or restore them in Saved.'));
+      list.replaceChildren(h('li', { class: 'hint' }, empty));
       return;
     }
     list.replaceChildren(...state.savedRecipes.map(card));
-    ctx.emit('temps');
+    syncTemps();
   }
 
   bindReorder(list, {
-    item: '.favorite',
+    item: `.${itemClass}`,
     onCancel: render,
     onMove: (from, to) => {
       const moved = moveRecipe(state.savedRecipes, from, to);
@@ -183,15 +189,25 @@ function favorites(ctx) {
     }
   });
   ctx.on('recipes', render);
-  ctx.on('temps', () => temps.forEach((update) => update()));
+  ctx.on('temps', syncTemps);
 
+  return { element: list, render };
+}
+
+function favorites(ctx) {
+  const list = recipeList(ctx, {
+    itemClass: 'favorite',
+    empty: 'No favorites yet. Add one in Craft or restore them in Saved.',
+    detail: { includeTotal: false, compactSeq: false },
+    side: (recipe) => h('span', { class: 'fav-vol' }, `${recipeTotalMl(recipe)} ml`)
+  });
   const element = h('section', { class: 'favorites-section', 'aria-label': 'Favorites and suggestions' },
     h('div', { class: 'section-head' },
       h('h2', {}, 'Favorites and suggestions'),
       h('m3e-button', { class: 'fav-manage', variant: 'text', onclick: () => ctx.showTab('saved') }, 'Manage in library')),
     h('p', { class: 'hint' }, 'One tap to brew. Hold and drag to reorder.'),
-    list);
-  return { element, render };
+    list.element);
+  return { element, render: list.render };
 }
 
 /** The sheet over the whole app while something brews. It only closes when the workflow does. */

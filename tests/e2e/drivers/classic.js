@@ -140,12 +140,37 @@ export function classicUi(page, machine) {
     async setLibraryTemp(name, mode) {
       await libraryItem(name).locator(`.recipe-temp-pill[data-temp-mode="${mode}"]`).click();
     },
-    async deleteLibraryItem(name) {
-      dialog(true);
+    async expectLibraryDetails(name, pattern) {
+      await expect(libraryItem(name).locator('.recipe-meta-details')).toHaveText(pattern);
+    },
+    async renameLibraryItem(name, newName) {
+      await libraryItem(name).locator('.btn-inline-rename').click();
+      await expect(byId('inputRenameName')).toBeFocused();
+      await page.keyboard.type(newName); // replaces the selected old name
+      await page.keyboard.press('Enter');
+    },
+    async deleteLibraryItem(name, { accept = true } = {}) {
+      dialog(accept);
       await libraryItem(name).locator('.btn-del-saved').click();
     },
     async expectLibraryItemGone(name) {
       await expect(libraryItem(name)).toHaveCount(0);
+    },
+    async restoreCurated({ accept = true } = {}) {
+      dialog(accept);
+      await byId('btnRestoreCurated').click();
+    },
+    async dragLibraryAbove(name, other) {
+      await dragAbove(page, libraryItem(name).locator('.recipe-drag-handle'), libraryItem(other));
+    },
+    async editLibraryItem(name) {
+      await libraryItem(name).locator('.btn-edit-saved').click();
+    },
+    async craftNewRecipe() {
+      await byId('btnLibAddCustom').click();
+    },
+    async expectLibraryEmpty() {
+      await expect(byId('libraryList')).toContainText('No saved recipes');
     },
 
     // Machine tab: schedule
