@@ -98,10 +98,27 @@
 
   <script type="module" src="./vendor/m3e/all.min.js"></script>
   <script>
+    const PREFS_KEY = 'notpresso_m3_prefs';
     const theme = document.getElementById('theme');
+    const thumb = document.querySelector('m3e-slider-thumb');
+    const readPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } };
+    const savePrefs = (patch) => localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), ...patch }));
+    const applyScheme = (scheme) => {
+      theme.setAttribute('scheme', scheme);
+      document.querySelectorAll('[data-scheme]').forEach((b) => b.toggleAttribute('selected', b.dataset.scheme === scheme));
+    };
+
+    const prefs = readPrefs();
+    if (prefs.scheme) applyScheme(prefs.scheme);
+    if (prefs.volume !== undefined) thumb.setAttribute('value', prefs.volume);
+
     document.querySelectorAll('[data-scheme]').forEach((button) => {
-      button.addEventListener('click', () => theme.setAttribute('scheme', button.dataset.scheme));
+      button.addEventListener('click', () => {
+        applyScheme(button.dataset.scheme);
+        savePrefs({ scheme: button.dataset.scheme });
+      });
     });
+    thumb.addEventListener('change', () => savePrefs({ volume: thumb.value }));
   </script>
 </body>
 </html>
