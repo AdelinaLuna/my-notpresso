@@ -109,7 +109,9 @@ class TestExtractAuthKey(unittest.TestCase):
         with self.assertRaises(ValueError):
             eak.pairing_key_to_wire_hex("deadbeef")
 
-    def _build_mock_sqlite_bytes(self, pairing_key: str, table: str = "MyMachines") -> bytes:
+    def _build_mock_sqlite_bytes(
+        self, pairing_key: str, table: str = "MyMachines", name: str = "Expert EN350"
+    ) -> bytes:
         quoted = '"' + table.replace('"', '""') + '"'
         conn = sqlite3.connect(":memory:")
         conn.execute(
@@ -117,7 +119,7 @@ class TestExtractAuthKey(unittest.TestCase):
         )
         conn.execute(
             f"INSERT INTO {quoted} VALUES (?, ?, ?)",
-            ("1", "Expert EN350", pairing_key),
+            ("1", name, pairing_key),
         )
         conn.commit()
         dump = "\n".join(conn.iterdump())
@@ -186,6 +188,31 @@ class TestExtractAuthKey(unittest.TestCase):
             b'{"pairingKey": "02c15f832a8644375a264bd1fb3fb1e8"}'
         )
         self.assertEqual(pairs, [("02c15f832a8644375a264bd1fb3fb1e8", "802c15f832a86443")])
+
+    def test_printed_and_error_text_strip_control_characters(self):
+        import contextlib
+        import tempfile
+
+        db_bytes = self._build_mock_sqlite_bytes(
+            "a1b2c3d4e5f6071899aabbccddeeff00", name="\x1b[2JCafé\r"
+        )
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+            db_path = Path(tf.name)
+        try:
+            db_path.write_bytes(db_bytes)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                eak.process_file(db_path)
+        finally:
+            db_path.unlink(missing_ok=True)
+        printed = out.getvalue()
+        self.assertNotIn("\x1b", printed)
+        self.assertNotIn("\r", printed)
+        self.assertIn("Café", printed)
+
+        with self.assertRaises(RuntimeError) as ctx:
+            eak.parse_android_backup_ab(b"ANDROID BACKUP\n5\n1\nAES\x1b[2J\npayload")
+        self.assertNotIn("\x1b", str(ctx.exception))
 
 
 if __name__ == "__main__":
