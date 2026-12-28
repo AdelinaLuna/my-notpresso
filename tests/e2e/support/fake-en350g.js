@@ -174,6 +174,8 @@ function fakeBrowserMachine(cfg) {
   window.__en350g = {
     get writes() { return writes.map((w) => ({ ...w })); },
     clearWrites() { writes.length = 0; },
+    // Test-side change to the machine's own state. Not a GATT write, so it is not recorded.
+    set(patch) { Object.assign(machine, patch); },
     notify(short, hex) {
       values[short] = bytesOf(hex);
       const ch = chars.get(short);
@@ -196,6 +198,7 @@ export async function installFakeMachine(page, options = {}) {
   return {
     writes: () => page.evaluate(() => window.__en350g.writes),
     clearWrites: () => page.evaluate(() => window.__en350g.clearWrites()),
+    set: (patch) => page.evaluate((p) => window.__en350g.set(p), patch),
     push,
     pushStatus: (fields) => push('3a12', encodeStatus(fields)),
     pushSlider: (open) => push('3a22', open ? '00' : '02'),

@@ -48,8 +48,9 @@ test('capsule stock and low-stock threshold are written and shown', async ({ pag
   await ui.setStock(42);
   await ui.expectToast('Capsule stock set to 42!');
   await ui.expectStockCounter('42 caps');
+  await machine.set({ stock: 17 }); // machine-side change the app has not seen
   await ui.readStock();
-  await ui.expectStockCounter('42 caps');
+  await ui.expectStockCounter('17 caps');
 
   await ui.setStockThreshold(7);
   await ui.expectStockThreshold('7 caps');
@@ -79,8 +80,9 @@ test('auto-off and water hardness are written without clobbering each other', as
     { c: '3a44', hex: b('1c 20 ff') },
     { c: '3a44', hex: b('ff ff 04') },
   ]);
+  await machine.set({ standby: 1800, hardness: 2 }); // machine-side change the app has not seen
   await ui.readUserSettings();
-  await ui.expectSettingsSelects(7200, 4);
+  await ui.expectSettingsSelects(1800, 2);
 });
 
 test('factory reset needs confirmation; accepting sends the reset command', async ({ page }) => {
