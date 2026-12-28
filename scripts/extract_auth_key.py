@@ -55,6 +55,11 @@ def pairing_key_to_wire_hex(pairing_key_str: str) -> str:
     return "8" + cleaned[:15]
 
 
+def _printable(value: str) -> str:
+    """Replaces non-printable characters so untrusted backup text cannot inject terminal escapes."""
+    return "".join(c if c.isprintable() else "?" for c in value)
+
+
 def extract_machines_from_sqlite_bytes(db_bytes: bytes) -> List[Dict[str, str]]:
     """
     Opens `nespresso_app_fusion.db` bytes using sqlite3 and queries the `MyMachines` table.
@@ -111,7 +116,7 @@ def parse_android_backup_ab(data: bytes) -> List[Dict[str, str]]:
     encryption = lines[3].decode("ascii", errors="ignore").strip()
     if encryption.lower() != "none":
         raise RuntimeError(
-            f"Android backup is encrypted ({encryption}). Re-run `adb backup` without a password."
+            f"Android backup is encrypted ({_printable(encryption)}). Re-run `adb backup` without a password."
         )
 
     payload = lines[4]
@@ -299,7 +304,8 @@ def process_file(path: Path, save_env_path: Optional[Path] = None) -> int:
     if db_machines:
         found_any = True
         print("[+] EXTRACTED MACHINE RECORD(S) FROM MyMachines SQLITE DATABASE:")
-        for m in db_machines:
+        for raw in db_machines:
+            m = {k: _printable(v) for k, v in raw.items()}  # display copy; write_env_file keeps raw values
             print(f"    Name                 : {m.get('user_friendly_name', 'N/A')}")
             print(f"    Description          : {m.get('description', 'N/A')}")
             print(f"    SKU                  : {m.get('sku', 'N/A')}")
