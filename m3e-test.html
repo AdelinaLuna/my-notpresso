@@ -119,6 +119,17 @@
       });
     });
     thumb.addEventListener('change', () => savePrefs({ volume: thumb.value }));
+
+    // Android Back closes the sheet: it owns one history entry while open.
+    const sheet = document.getElementById('sheet');
+    let sheetEntry = false;
+    sheet.addEventListener('opened', () => { history.pushState({ sheet: true }, ''); sheetEntry = true; });
+    sheet.addEventListener('closed', () => {
+      if (sheetEntry) { sheetEntry = false; history.back(); } // closed by UI: drop the entry it left
+    });
+    window.addEventListener('popstate', () => {
+      if (sheetEntry) { sheetEntry = false; sheet.hide(); }
+    });
   </script>
 </body>
 </html>
