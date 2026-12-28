@@ -1,0 +1,181 @@
+// Page driver for the current UI at `/`. Scenarios call these actions, never raw selectors.
+// A second UI gets its own driver with the same method names.
+import { expect } from '@playwright/test';
+
+const TAB_PANE = { brew: 'tab-presets', custom: 'tab-custom', bloom: 'tab-bloom', saved: 'tab-saved', machine: 'tab-machine' };
+
+export function currentUi(page, machine) {
+  const byId = (id) => page.locator(`#${id}`);
+  const dialog = (accept) => page.once('dialog', (d) => (accept ? d.accept() : d.dismiss()));
+  const libraryItem = (name) => page.locator('#libraryList .recipe-item', { hasText: name });
+
+  return {
+    async open() {
+      await page.goto('/');
+      await expect(byId('btnConnect')).toBeVisible();
+    },
+
+    async goTab(name) {
+      await page.locator(`.nav-tab[data-tab="${TAB_PANE[name]}"]`).click();
+      await expect(byId(TAB_PANE[name])).toBeVisible();
+    },
+
+    async connect() {
+      await byId('btnConnect').click();
+      await expect(byId('connDot')).toHaveClass(/connected/);
+      // The app reports connected before its initial read finishes. That read walks dials 0..5
+      // last, so wait for it: later writes then belong to the test.
+      await expect.poll(() => machine.writes()).toContainEqual({ c: '3a14', hex: '0005' });
+    },
+
+    async expectMachineState(text) {
+      await expect(byId('chipMachineState')).toHaveText(text);
+    },
+
+    async expectToast(text) {
+      await expect(byId('toast')).toHaveText(text);
+    },
+
+    // Brew tab
+    async brewPreset(drinkKey) {
+      await page.locator(`[data-drink="${drinkKey}"] .btn-preset-quick`).click();
+    },
+    async expectBrewSheet(title) {
+      await expect(byId('brewModalTitle')).toHaveText(title);
+      await expect(byId('brewModal')).toBeVisible();
+    },
+    async expectBrewSheetClosed() {
+      await expect(byId('brewModal')).toBeHidden();
+    },
+    async stopBrew() {
+      await byId('btnStopBrew').click();
+    },
+    async expectSoakVisible() {
+      await expect(byId('soakControlBox')).toBeVisible();
+    },
+    async resumeAfterSoak() {
+      await byId('btnResumeAfterSoak').click();
+    },
+
+    // Custom tab
+    async setCustomAmounts(coffeeMl, waterMl) {
+      await byId('sliderCoffeeMl').fill(String(coffeeMl));
+      await byId('sliderWaterMl').fill(String(waterMl));
+    },
+    async saveCustom(name) {
+      await byId('inputCustomRecipeName').fill(name);
+      await byId('btnSaveCustom').click();
+    },
+
+    // Bloom tab
+    async startTwoStageBloom() {
+      await byId('btnStartTwoStageMacro').click();
+    },
+
+    // Saved tab
+    async expectLibraryCount(text) {
+      await expect(byId('libraryCount')).toHaveText(text);
+    },
+    async expectLibraryItem(name) {
+      await expect(libraryItem(name)).toBeVisible();
+    },
+    async brewLibraryItem(name) {
+      await libraryItem(name).locator('.btn-brew-saved').click();
+    },
+    async setLibraryTemp(name, mode) {
+      await libraryItem(name).locator(`.recipe-temp-pill[data-temp-mode="${mode}"]`).click();
+    },
+    async deleteLibraryItem(name) {
+      dialog(true);
+      await libraryItem(name).locator('.btn-del-saved').click();
+    },
+    async expectLibraryItemGone(name) {
+      await expect(libraryItem(name)).toHaveCount(0);
+    },
+
+    // Machine tab: schedule
+    async scheduleBrew(drinkValue, delayValue) {
+      await byId('selectScheduleDrink').selectOption(drinkValue);
+      await byId('selectScheduleDelay').selectOption(delayValue);
+      await byId('btnScheduleBrew').click();
+    },
+    async readSchedule() {
+      await byId('btnReadSchedule').click();
+    },
+    async cancelSchedule() {
+      await byId('btnCancelSchedule').click();
+    },
+    async expectScheduleBadge(text) {
+      await expect(byId('badgeScheduleStatus')).toHaveText(text);
+    },
+
+    // Machine tab: dial sizes
+    async setDialVolume(target, ml) {
+      await byId('selectCupTarget').selectOption(String(target));
+      await byId('inputCupVolume').fill(String(ml));
+      await byId('btnWriteCupSize').click();
+    },
+
+    // Machine tab: stock
+    async setStock(count) {
+      await byId('inputStockCount').fill(String(count));
+      await byId('btnWriteStock').click();
+    },
+    async disableStock() {
+      await byId('btnDisableStock').click();
+    },
+    async readStock() {
+      await byId('btnReadStock').click();
+    },
+    async expectStockCounter(text) {
+      await expect(byId('valStockCounter')).toHaveText(text);
+    },
+    async setStockThreshold(count) {
+      await byId('inputStockThreshold').fill(String(count));
+      await byId('btnWriteStockThreshold').click();
+    },
+    async expectStockThreshold(text) {
+      await expect(byId('valStockThreshold')).toHaveText(text);
+    },
+
+    // Machine tab: settings
+    async setStandbyDelay(seconds) {
+      await byId('selectStandbyDelay').selectOption(String(seconds));
+      await byId('btnWriteStandby').click();
+    },
+    async setWaterHardness(level) {
+      await byId('selectWaterHardness').selectOption(String(level));
+      await byId('btnWriteHardness').click();
+    },
+    async readUserSettings() {
+      await byId('btnReadUserSettings').click();
+    },
+    async expectSettingsSelects(standbySeconds, hardnessLevel) {
+      await expect(byId('selectStandbyDelay')).toHaveValue(String(standbySeconds));
+      await expect(byId('selectWaterHardness')).toHaveValue(String(hardnessLevel));
+    },
+
+    // Settings sheet
+    async bleFactoryReset({ accept }) {
+      await byId('btnSettings').click();
+      await expect(byId('settingsModal')).toBeVisible();
+      dialog(accept);
+      await byId('btnBleFactoryReset').click();
+    },
+    async closeSettings() {
+      await byId('btnCloseSettings').click();
+    },
+
+    // Post-emptying lockout banner
+    async expectLockoutCountdown(pattern) {
+      await expect(byId('emptyingLockoutBanner')).toBeVisible();
+      await expect(byId('emptyingLockoutCountdown')).toHaveText(pattern);
+    },
+    async expectLockoutAnnounce(text) {
+      await expect(byId('emptyingLockoutAnnounce')).toHaveText(text);
+    },
+    async expectLockoutBannerHidden() {
+      await expect(byId('emptyingLockoutBanner')).toBeHidden();
+    },
+  };
+}
