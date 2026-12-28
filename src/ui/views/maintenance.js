@@ -8,8 +8,6 @@ import {
   descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale
 } from '../../core/descale.js';
 
-const MANUAL_DESCALING = 'documentation/NespressoExpertEN350G.pdf#page=19';
-
 const CHECKLIST = [
   ['Empty Tray & Capsule Bin', 'Remove and empty the drip tray and used capsule container. Ensure the capsule slider is closed.'],
   ['Mix Descaling Solution', 'Fill water tank with 2 units of Nespresso descaling liquid and potable water up to the MAX level.'],
@@ -305,7 +303,7 @@ function descaleCard(ctx) {
       button('Previous step', () => change(() => goToDescaleStep(state, state.descaleStep - 1))),
       button('Next step', () => change(() => nextDescaleStep(state)), 'filled'),
       button('Reset steps', () => change(() => goToDescaleStep(state, 1)), 'text')),
-    h('m3e-button', { variant: 'outlined', href: MANUAL_DESCALING, target: '_blank', rel: 'noopener' }, 'Manual pages 19–20 (PDF)'),
+    h('m3e-button', { variant: 'outlined', onclick: () => ctx.emit('open-manual', { section: 'descaling', page: 19 }) }, 'Manual pages 19–20'),
     h('m3e-expansion-panel', {},
       h('span', { slot: 'header' }, 'LED and settings reference'),
       h('p', { class: 'maint-hint' }, 'Manual pp. 13, 18, 21'),

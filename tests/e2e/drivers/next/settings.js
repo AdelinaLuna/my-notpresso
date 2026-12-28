@@ -67,6 +67,11 @@ export function settings(page) {
       await sheet.getByRole('button', { name: 'User manual' }).click();
       await expect(manual).toHaveJSProperty('open', true);
     },
+    async openDescaleManual() {
+      await page.locator('m3e-nav-item[data-tab="machine"]:visible').click();
+      await page.getByRole('button', { name: /Manual pages 19/ }).click();
+      await expect(manual).toHaveJSProperty('open', true);
+    },
     async closeManual() {
       await manual.getByRole('button', { name: 'Close' }).click();
       await expect(manual).toHaveCount(0);

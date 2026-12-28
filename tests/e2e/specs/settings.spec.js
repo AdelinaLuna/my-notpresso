@@ -106,6 +106,14 @@ test('the manual filters by section, searches every section and shows PDF pages'
   await ui.expectManualPdfPage(1);
 });
 
+test('the descaling guide opens the manual at its pages', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.openDescaleManual();
+  await ui.expectManualSections(['descaling']);
+  await ui.showManualPdf();
+  await ui.expectManualPdfPage(19);
+});
+
 test.describe('new UI only', () => {
   test.skip(() => test.info().project.metadata.ui !== 'next', 'Classic has no such behaviour');
 
@@ -132,20 +140,6 @@ test.describe('new UI only', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#manual')).toHaveCount(0);
     await expect(page.locator('#sheet-settings')).toHaveJSProperty('open', true);
-  });
-
-  test('another view can open the manual at a section and page', async ({ page }) => {
-    await openApp(page);
-    // The 'open-manual' contract (context.js), as the descaling guide will use it.
-    await page.evaluate(async () => {
-      const { mount } = await import('/src/ui/views/manual.js');
-      let open;
-      mount(document.querySelector('m3e-theme'), { on: (name, handler) => { open = handler; } });
-      open({ section: 'descaling', page: 19 });
-    });
-    await expect(page.locator('#manual [data-manual-sec]:visible')).toHaveAttribute('data-manual-sec', 'descaling');
-    await page.locator('#manual').getByRole('radio', { name: 'PDF view' }).click();
-    await expect(page.locator('#manual iframe')).toHaveAttribute('src', /#page=19$/);
   });
 
   test('paging the PDF adds no history: one Back closes the manual, the next the sheet', async ({ page }) => {

@@ -60,6 +60,11 @@ export function classicSettings(page) {
       await byId('btnManual').click();
       await expect(byId('manualModal')).toBeVisible();
     },
+    async openDescaleManual() {
+      await page.locator('.nav-tab[data-tab="tab-machine"]').click();
+      await byId('btnOpenManualDescale').click();
+      await expect(byId('manualModal')).toBeVisible();
+    },
     async closeManual() {
       await byId('btnCloseManual').click();
       await expect(byId('manualModal')).toBeHidden();
