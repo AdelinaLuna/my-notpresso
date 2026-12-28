@@ -375,6 +375,7 @@ function createAppHarness(options = {}) {
   };
 
   const context = {
+    URL,
     console,
     Date,
     Math,
@@ -837,20 +838,26 @@ test('Regression [#10 & #12]: No flutter_src / dead stubs; delegated listeners d
   assert.equal((await pAsset).kind, 'net-err');
 });
 
-test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch passes /next/ requests through', async () => {
+test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, and deletes only its own old caches', async () => {
   const deleted = [];
+  const opened = [];
+  const added = [];
   const swListeners = {};
   const swCtx = {
     self: {
-      registration: { scope: 'https://example.test/my-notpresso/' },
+      registration: { scope: 'https://example.test/my-notpresso/next/' },
+      location: { search: '?v=0.14.14' },
       addEventListener: (ev, fn) => { swListeners[ev] = fn; },
+      skipWaiting: () => {},
       clients: { claim: () => {} }
     },
     caches: {
-      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14', 'notpresso-vapp'],
+      open: async (name) => { opened.push(name); return { addAll: async (reqs) => { added.push(...reqs.map(r => r.url)); } }; },
+      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.13', 'notpresso-next-v0.14.14'],
       delete: async (k) => { deleted.push(k); return true; },
       match: async () => undefined
     },
+    Request: class { constructor(url) { this.url = url; } },
     fetch: async () => { throw new Error('offline'); },
     Response: { error: () => ({ ok: false, kind: 'net-err' }) },
     URL
@@ -858,24 +865,23 @@ test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch pass
   vm.createContext(swCtx);
   vm.runInContext(SW_JS, swCtx);
 
+  let installed = null;
+  swListeners.install({ waitUntil: p => { installed = p; } });
+  await installed;
+  assert.deepEqual(opened, ['notpresso-next-v0.14.14']);
+  assert.ok(added.includes('./icon-m3.svg') && added.includes('./manifest.json'), 'M3 precache lists its own manifest and icon');
+
   let activated = null;
   swListeners.activate({ waitUntil: p => { activated = p; } });
   await activated;
-  assert.deepEqual(deleted, ['notpresso-v0.14.12']);
+  assert.deepEqual(deleted, ['notpresso-next-v0.14.13'], 'Classic caches are never deleted by the M3 worker');
 
   let responded = false;
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next/ navigation must not be answered from the classic cache');
   swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/app.js', mode: 'no-cors' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next/ assets must not be answered from the classic cache');
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next without trailing slash must not be answered from the classic cache');
-  responded = false;
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/nextfoo', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, true, '/nextfoo is not under /next/ and keeps the classic fetch path');
+  assert.equal(responded, true, 'M3 worker answers its own /next/ scope');
 });
 
-test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpresso-next-* caches', async () => {
+test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and deletes only notpresso-next-* caches', async () => {
   const unregistered = [];
   const deletedCaches = [];
   const h = createAppHarness({
@@ -894,14 +900,47 @@ test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpr
     delete: async (k) => { deletedCaches.push(k); return true; }
   };
   h.ctx.location = {
-    pathname: '/my-notpresso/',
+    href: 'https://example.test/my-notpresso/next/',
+    pathname: '/my-notpresso/next/',
     replace: () => {}
   };
 
   await h.ctx.forceAppCacheUpdate();
 
-  assert.deepEqual(unregistered, ['classic']);
-  assert.deepEqual(deletedCaches, ['notpresso-v0.14.12']);
+  assert.deepEqual(unregistered, ['next']);
+  assert.deepEqual(deletedCaches, ['notpresso-next-v0.14.14']);
+});
+
+test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Classic', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.name, 'Notpresso M3');
+  assert.equal(manifest.short_name, 'Notpresso M3');
+  assert.equal(manifest.id, './next/');
+  assert.equal(manifest.orientation, 'any');
+  assert.equal(manifest.start_url, './index.html');
+  assert.deepEqual(manifest.icons.map(i => i.src), ['icon-m3.svg']);
+  assert.notEqual(fs.readFileSync(path.join(ROOT_DIR, 'icon-m3.svg'), 'utf8'), fs.readFileSync(path.join(ROOT_DIR, 'icon.svg'), 'utf8'));
+  assert.ok(INDEX_HTML.includes('<title>Notpresso M3</title>'));
+  assert.ok(INDEX_HTML.includes('<link rel="icon" type="image/svg+xml" href="icon-m3.svg">'));
+});
+
+test('Feature [#33]: M3 Settings links back to Classic at ../ and M3-only prefs use notpresso_m3_prefs', () => {
+  const settings = INDEX_HTML.slice(INDEX_HTML.indexOf('<div id="settingsModal"'), INDEX_HTML.indexOf('settings-version-tag'));
+  assert.match(settings, /<a href="\.\.\/"[^>]*>Switch to Classic UI<\/a>/);
+  const h = createAppHarness();
+  assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
+});
+
+test('Feature [#33]: pages.yml deploys only from a push to main and tests both builds', () => {
+  const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
+  const [head, deploy] = wf.split(/\n  deploy:\n/);
+  assert.ok(deploy, 'deploy job exists');
+  assert.ok(deploy.includes("if: github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  assert.equal(/upload-pages-artifact|deploy-pages/.test(head), false, 'only the deploy job publishes');
+  assert.ok(head.includes('branches: [main, ui-rework]'));
+  assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'Classic JS suite runs at /');
+  assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Classic Python suite runs at /');
+  assert.match(wf, /working-directory: _site\/next\n\s+run: node tests\/test_app\.js/, 'M3 JS suite runs at /next/');
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
@@ -1121,16 +1160,17 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
     navigator: {
       serviceWorker: {
         register: async () => {},
-        getRegistrations: async () => [{ scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered++; return true; } }]
+        getRegistrations: async () => [{ scope: 'https://example.test/my-notpresso/next/', unregister: async () => { unregistered++; return true; } }]
       }
     }
   });
   h.ctx.caches = {
-    keys: async () => ['notpresso-v0.11.0', 'notpresso-v0.12.0'],
+    keys: async () => ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0', 'notpresso-v0.12.0'],
     delete: async (k) => { deletedCaches.push(k); return true; }
   };
   h.ctx.location = {
-    pathname: '/my-notpresso/',
+    href: 'https://example.test/my-notpresso/next/',
+    pathname: '/my-notpresso/next/',
     replace: (u) => { replacedUrl = u; }
   };
 
@@ -1166,8 +1206,8 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
   await new Promise(r => setTimeout(r, 0));
 
   assert.equal(unregistered, 1);
-  assert.deepEqual(deletedCaches, ['notpresso-v0.11.0', 'notpresso-v0.12.0']);
-  assert.match(replacedUrl, /^\/my-notpresso\/\?refresh=\d+$/);
+  assert.deepEqual(deletedCaches, ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0']);
+  assert.match(replacedUrl, /^\/my-notpresso\/next\/\?refresh=\d+$/);
 });
 
 test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order swap (coffee-first vs water-first)', async () => {

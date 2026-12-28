@@ -8,6 +8,8 @@
 
 const APP_VERSION = '0.14.14';
 const LOGO_HOLD_REFRESH_SEC = 3;
+// M3-only settings live here; recipes and the auth key stay on their Classic keys.
+const M3_PREFS_STORAGE_KEY = 'notpresso_m3_prefs';
 
 // 1. BLE GATT Service & Characteristic UUIDs (Base template 06aaXXXX-f22a-11e3-9daa-0002a5d5c51b)
 const BLE_UUIDS = {
@@ -4338,12 +4340,12 @@ async function forceAppCacheUpdate() {
   try {
     if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
       const regs = await navigator.serviceWorker.getRegistrations();
-      // Keep the /next/ (M3) registration; it owns its own cache.
-      await Promise.all(regs.filter(r => !r.scope.endsWith('/next/')).map(r => r.unregister()));
+      const ownScope = new URL('./', window.location.href).href;
+      await Promise.all(regs.filter(r => r.scope === ownScope).map(r => r.unregister()));
     }
     if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
       const keys = await caches.keys();
-      await Promise.all(keys.filter(k => !k.startsWith('notpresso-next-')).map(k => caches.delete(k)));
+      await Promise.all(keys.filter(k => k.startsWith('notpresso-next-')).map(k => caches.delete(k)));
     }
     if (typeof fetch === 'function') {
       await Promise.all(['./', './index.html', './app.js', './styles.css', './manifest.json'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));

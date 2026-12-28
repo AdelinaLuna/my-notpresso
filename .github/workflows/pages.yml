@@ -2,7 +2,7 @@ name: Test & Deploy Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, ui-rework]
   pull_request:
   workflow_dispatch:
 
@@ -16,43 +16,78 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  # Assembles one site: main (Classic) at /, ui-rework (Notpresso M3) at /next/.
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run JS & DOM regression tests
+        with:
+          ref: main
+          path: _site
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ui-rework
+          path: _site/next
+          persist-credentials: false
+      - name: Strip git metadata
+        run: rm -rf _site/.git _site/next/.git
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: _site
+          retention-days: 1
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: _site
+      - name: Run Classic JS & DOM regression tests
+        working-directory: _site
         run: node tests/test_app.js
-      - name: Run Python regression tests
+      - name: Run Classic Python regression tests
+        working-directory: _site
         run: python3 tests/test_python.py
+      - name: Run M3 JS & DOM regression tests
+        working-directory: _site/next
+        run: node tests/test_app.js
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: tests/e2e/package-lock.json
+          cache-dependency-path: _site/next/tests/e2e/package-lock.json
       - name: Install Playwright and Chromium
-        working-directory: tests/e2e
+        working-directory: _site/next/tests/e2e
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Run Playwright UI tests (phone and cover viewports)
-        working-directory: tests/e2e
+      - name: Run M3 Playwright UI tests (phone and cover viewports)
+        working-directory: _site/next/tests/e2e
         run: npx playwright test
 
+  # Only a push to main publishes. Pushes to ui-rework and pull requests stop here.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [build, test]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: _site
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
