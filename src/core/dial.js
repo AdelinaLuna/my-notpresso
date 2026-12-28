@@ -73,7 +73,6 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
   async function readSlot(targetIdx) {
     if (busy) return;
     busy = true;
-    writing = true;
     state.lastCupTargetIdx = targetIdx;
     const targetPayload = targetBytes(targetIdx);
     try {

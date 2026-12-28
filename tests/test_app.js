@@ -2232,6 +2232,27 @@ test('Feature [#38]: both UIs start from the same dial calibration', async () =>
   assert.equal(state.machineDialVolumes[5], 180);
 });
 
+test('Fix [#43]: Read from Machine shows the machine size, and later dial values still apply', async () => {
+  const h = createAppHarness();
+  const state = h.getState();
+  const el = h.getEl();
+  const uuids = h.eval('BLE_UUIDS');
+  let volume = 55;
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_CUP_TARGET, { properties: {} });
+  state.characteristics.set(uuids.CHAR_CUP_VOLUME, { properties: {} });
+  h.ctx.writeBleCharacteristic = async () => {};
+  h.ctx.readBleCharacteristic = async () => new Uint8Array([0x00, volume, 0xFF, 0xFF]);
+  el.selectCupTarget.value = '1';
+
+  await h.ctx.readDialCupSize();
+  assert.equal(el.inputCupVolume.value, '55');
+  assert.equal(state.machineDialVolumes[1], 55);
+
+  h.ctx.handleRawCharacteristicBytes(uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 60, 0xFF, 0xFF])); // notification
+  assert.equal(el.inputCupVolume.value, '60');
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
