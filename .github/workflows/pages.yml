@@ -11,21 +11,18 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
-  # Assembles one site: main (Classic) at /, ui-rework (Notpresso M3) at /next/.
+  # Stages the commit under test at _site. Only a push to main also stages ui-rework at /next/ for deploy.
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           path: _site
           persist-credentials: false
       - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           ref: ui-rework
           path: _site/next
@@ -46,34 +43,49 @@ jobs:
         with:
           name: site
           path: _site
-      - name: Run Classic JS & DOM regression tests
+      - name: Run JS & DOM regression tests (commit under test)
         working-directory: _site
         run: node tests/test_app.js
-      - name: Run Classic Python regression tests
+      - name: Run Python regression tests (commit under test)
         working-directory: _site
         run: python3 tests/test_python.py
-      - name: Run M3 JS & DOM regression tests
+      - name: Run M3 JS & DOM regression tests (ui-rework at /next/)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: _site/next
         run: node tests/test_app.js
+      - name: Run M3 Python regression tests (ui-rework at /next/)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: _site/next
+        run: python3 tests/test_python.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: _site/next/tests/e2e/package-lock.json
+          cache-dependency-path: _site/tests/e2e/package-lock.json
       - name: Install Playwright and Chromium
-        working-directory: _site/next/tests/e2e
+        working-directory: _site/tests/e2e
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Run M3 Playwright UI tests (phone and cover viewports)
-        working-directory: _site/next/tests/e2e
+      - name: Run Playwright UI tests (commit under test)
+        working-directory: _site/tests/e2e
         run: npx playwright test
+      - name: Run M3 Playwright UI tests (ui-rework at /next/)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: _site/next/tests/e2e
+        run: |
+          npm ci
+          npx playwright test
 
-  # Only a push to main publishes. Pushes to ui-rework and pull requests stop here.
+  # Only a push to main publishes. Pushes to ui-rework and pull requests stop after test.
+  # Own concurrency group so ui-rework and PR runs never cancel or replace a pending deploy.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build, test]
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
