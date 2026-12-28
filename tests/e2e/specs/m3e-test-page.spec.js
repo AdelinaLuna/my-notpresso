@@ -186,3 +186,14 @@ test('switching back to Auto follows the system again and the choice stays selec
   await page.emulateMedia({ colorScheme: 'light' });
   await expect.poll(background).toBe('rgb(255, 248, 244)');
 });
+
+test('theme falls back to dark when the system scheme or the saved choice is unreadable', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('notpresso_m3_prefs', '{"scheme":"bogus"}');
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (q.includes('prefers-color-scheme') ? real('not all') : real(q));
+  });
+  await page.goto(PAGE);
+  await expect(page.locator('m3e-theme').first()).toHaveAttribute('scheme', 'dark');
+  await expect(page.locator('[data-scheme=auto]')).toHaveAttribute('selected', '');
+});

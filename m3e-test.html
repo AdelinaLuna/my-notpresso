@@ -109,18 +109,18 @@
     const thumb = document.querySelector('m3e-slider-thumb');
     const readPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; } };
     const savePrefs = (patch) => localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), ...patch }));
-    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    const systemLight = matchMedia('(prefers-color-scheme: light)'); // anything but a clear "light" means dark
     let choice = 'auto';
     const applyScheme = (scheme) => {
       choice = scheme;
       // m3e-theme keeps the old colours when set back to "auto", so resolve it here.
-      theme.setAttribute('scheme', scheme === 'auto' ? (systemDark.matches ? 'dark' : 'light') : scheme);
+      theme.setAttribute('scheme', scheme === 'auto' ? (systemLight.matches ? 'light' : 'dark') : scheme);
       document.querySelectorAll('[data-scheme]').forEach((b) => b.toggleAttribute('selected', b.dataset.scheme === scheme));
     };
 
     const prefs = readPrefs();
-    applyScheme(prefs.scheme || 'auto');
-    systemDark.addEventListener('change', () => applyScheme(choice));
+    applyScheme(['light', 'dark'].includes(prefs.scheme) ? prefs.scheme : 'auto');
+    systemLight.addEventListener('change', () => applyScheme(choice));
     if (prefs.volume !== undefined) thumb.setAttribute('value', prefs.volume);
 
     document.querySelectorAll('[data-scheme]').forEach((button) => {
