@@ -13,12 +13,14 @@
 //   'recipes'     the saved library changed (emitted by ctx.saveRecipes)
 //   'edit-recipe' { id }  from Saved or Brew; Craft loads that entry of state.savedRecipes (#39-#41).
 //                 The sender also calls ctx.showTab('craft').
+//   'open-manual' { section, page }  opens the manual there, e.g. { section: 'descaling', page: 19 }
 // Views may add their own. Handlers may be async; errors are logged and shown.
 //
 // Shared services:
 //   state, storage, log(msg, type), sleep(ms)
 //   read(uuid), write(uuid, bytes)     queued GATT I/O; feed a read into handleValue(uuid, bytes)
 //   authenticate(force), getAuthKey(), setAuthKey(hex)
+//   saveAuthKey(text), createPairingKey(), factoryReset(confirm)   see src/core/session.js
 //   requireConnection()                false (with a snackbar) when not connected
 //   snackbar(text)
 //   confirm({ title, message, confirmLabel, cancelLabel, danger }) -> Promise<boolean>
@@ -68,6 +70,9 @@ export function createContext({ showTab }) {
     authenticate: session.authenticate,
     getAuthKey: session.getAuthKey,
     setAuthKey: session.setAuthKey,
+    saveAuthKey: session.saveAuthKey,
+    createPairingKey: session.createPairingKey,
+    factoryReset: session.factoryReset,
     requireConnection() {
       if (!state.isConnected) snackbar('Please connect to the machine first!');
       return state.isConnected;

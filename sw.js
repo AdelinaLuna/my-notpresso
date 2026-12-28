@@ -31,6 +31,8 @@ const ASSETS = [
   './src/ui/views/settings.css',
   './src/ui/views/logs.js',
   './src/ui/views/logs.css',
+  './src/ui/views/manual.js',
+  './src/ui/views/manual.css',
   './src/core/protocol.js',
   './src/core/store.js',
   './src/core/ble.js',
@@ -39,6 +41,7 @@ const ASSETS = [
   './src/core/descale.js',
   './src/core/telemetry.js',
   './src/core/version.js',
+  './src/core/manual.js',
   './documentation/NespressoExpertEN350G.pdf',
   './m3e-test.html',
   './vendor/m3e/all.min.js'

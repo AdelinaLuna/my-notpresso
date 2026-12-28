@@ -15,6 +15,7 @@ import * as machine from './views/machine.js';
 import * as maintenance from './views/maintenance.js';
 import * as settings from './views/settings.js';
 import * as logs from './views/logs.js';
+import * as manual from './views/manual.js';
 
 const TABS = [['brew', 'Brew'], ['craft', 'Craft'], ['saved', 'Saved'], ['machine', 'Machine']];
 const HOLD_SEC = 3;
@@ -44,6 +45,7 @@ for (const [name, view] of Object.entries({ brew, craft, saved, machine, mainten
   view.mount(document.querySelector(`[data-view="${name}"]`), ctx);
 }
 logs.mount(logsSheet.body, ctx);
+manual.mount(document.querySelector('m3e-theme'), ctx);
 settings.mount(settingsSheet.body, ctx);
 ctx.on('open-logs', () => logsSheet.open());
 
@@ -61,6 +63,9 @@ ctx.on('connection', renderStatus);
 ctx.on('value', renderStatus);
 renderStatus();
 byId('btnConnect').addEventListener('click', () => ctx.toggleConnection());
+
+byId('btnManual').append(icon('manual'));
+byId('btnManual').addEventListener('click', () => ctx.emit('open-manual'));
 
 const settingsButton = byId('btnSettings');
 settingsButton.append(icon('settings'));

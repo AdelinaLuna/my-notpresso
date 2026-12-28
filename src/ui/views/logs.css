@@ -1,4 +1,15 @@
 /* logs view styles. */
-.log { margin: 0; padding: 0; list-style: none; font: 0.75rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+.log-toolbar { align-self: stretch; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.log-clear { --m3e-outlined-button-label-text-color: var(--md-sys-color-error); }
+.log {
+  align-self: stretch; box-sizing: border-box; margin: 0; padding: 8px; list-style: none;
+  min-height: 6rem; max-height: max(6rem, calc(100dvh - 260px)); overflow-y: auto; overscroll-behavior: contain;
+  font: 0.75rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere;
+  background: var(--md-sys-color-surface-container-highest); border-radius: 8px;
+}
+.log li[data-type="tx"] { color: var(--app-status-connected); }
+.log li[data-type="rx"] { color: var(--app-log-rx); }
 .log li[data-type="warn"] { color: var(--app-status-warning); }
 .log li[data-type="err"] { color: var(--md-sys-color-error); }
+html { --app-log-rx: #8AB4F8; }
+html[data-scheme="light"] { --app-log-rx: #0B57D0; }

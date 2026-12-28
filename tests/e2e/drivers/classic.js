@@ -1,6 +1,7 @@
 // Page driver for the Classic UI (classic.html). Scenarios call these actions, never raw selectors.
 // The new UI's driver (drivers/next/) has the same method names.
 import { expect } from '@playwright/test';
+import { classicSettings } from './classic-settings.js';
 
 const TAB_PANE = { brew: 'tab-presets', custom: 'tab-custom', bloom: 'tab-bloom', saved: 'tab-saved', machine: 'tab-machine' };
 
@@ -10,6 +11,8 @@ export function classicUi(page, machine) {
   const libraryItem = (name) => page.locator('#libraryList .recipe-item', { hasText: name });
 
   return {
+    ...classicSettings(page),
+
     async open() {
       await page.goto('/classic.html');
       await expect(byId('btnConnect')).toBeVisible();
@@ -181,17 +184,6 @@ export function classicUi(page, machine) {
     async expectSettingsSelects(standbySeconds, hardnessLevel) {
       await expect(byId('selectStandbyDelay')).toHaveValue(String(standbySeconds));
       await expect(byId('selectWaterHardness')).toHaveValue(String(hardnessLevel));
-    },
-
-    // Settings sheet
-    async bleFactoryReset({ accept }) {
-      await byId('btnSettings').click();
-      await expect(byId('settingsModal')).toBeVisible();
-      dialog(accept);
-      await byId('btnBleFactoryReset').click();
-    },
-    async closeSettings() {
-      await byId('btnCloseSettings').click();
     },
 
     // Post-emptying lockout banner

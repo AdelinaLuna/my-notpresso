@@ -35,6 +35,12 @@ window.addEventListener('popstate', () => {
   sync();
 });
 
+// Over a sheet, a dialog's own Escape is swallowed (and focus may sit on the body): close the top dialog here.
+window.addEventListener('keydown', (event) => {
+  const top = stack.at(-1);
+  if (event.key === 'Escape' && top?.tagName === 'M3E-DIALOG') top.hide();
+});
+
 /** Shows an m3e-dialog or m3e-bottom-sheet that is already in the document. */
 export function openOverlay(element) {
   if (!tracked.has(element)) {

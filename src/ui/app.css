@@ -19,6 +19,8 @@ main { grid-area: main; min-width: 0; padding: 16px; }
 
 #btnLogo, #btnSettings { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #btnLogo img { width: 32px; height: 32px; pointer-events: none; }
+/* The title has no room beside it below 400px; Settings has the manual too. */
+@media (max-width: 399px) { #btnManual { display: none; } }
 #appStatus {
   margin: 0; padding: 2px 16px 4px; min-height: 1.25rem; font-size: 0.875rem; line-height: 1.25rem;
   color: var(--md-sys-color-on-surface-variant);

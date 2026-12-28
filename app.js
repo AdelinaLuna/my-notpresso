@@ -7,7 +7,7 @@
  */
 
 import {
-  BLE_UUIDS, SYSTEM_RINSE_STEPS, PRESET_DRINK_DEFAULTS, generateValidNespressoKeyHex,
+  BLE_UUIDS, SYSTEM_RINSE_STEPS, PRESET_DRINK_DEFAULTS,
   bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
@@ -15,9 +15,10 @@ import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, re
 import { createBle } from './src/core/ble.js';
 import { APP_VERSION } from './src/core/version.js';
 import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
-import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP } from './src/core/session.js';
+import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP, INVALID_AUTH_KEY_MESSAGE } from './src/core/session.js';
 import { createDialIo, applyDialProfile, dialProfileActive, DIAL_PROFILE_TEXT } from './src/core/dial.js';
 import { descaleView, goToDescaleStep, nextDescaleStep, syncDescaleStep, descaleOfflineText, descaleReadyText, prepareDescale } from './src/core/descale.js';
+import { isManualSectionShown, manualPdfUrl } from './src/core/manual.js';
 
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
@@ -1318,16 +1319,9 @@ async function sendBleFactoryReset() {
     showToast('Please connect to the machine first!');
     return;
   }
-  if (!confirm('Send BLE Factory Reset [03 07 00] to the Nespresso Expert? This clears the stored pairing key and resets rotary dial cup volumes to factory defaults.')) {
-    return;
-  }
-  const resetPayload = new Uint8Array([0x03, 0x07, 0x00]);
-  log(`Sending FactoryResetAdapter.PAYLOAD to 06aa3a42: ${bytesToHex(resetPayload)}`, 'tx');
   try {
-    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, resetPayload);
-    showToast('Factory Reset command sent!');
+    if (await session.factoryReset((warning) => confirm(warning))) showToast('Factory Reset command sent!');
   } catch (err) {
-    log(`Factory reset error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
   }
 }
@@ -2344,18 +2338,15 @@ function setManualMode(mode, page = manualCurrentPage) {
   if (el.manualPdfPane) el.manualPdfPane.classList.toggle('hidden', !isPdf);
   if (el.manualPdfPageTag) el.manualPdfPageTag.textContent = `Page ${manualCurrentPage}`;
   if (isPdf && el.manualPdfFrame) {
-    el.manualPdfFrame.src = `documentation/NespressoExpertEN350G.pdf#page=${manualCurrentPage}`;
+    el.manualPdfFrame.src = manualPdfUrl(manualCurrentPage);
   }
 }
 
 function filterManualSections() {
   if (!el.manualSecCards) return;
-  const query = (el.inputManualSearch ? el.inputManualSearch.value : '').trim().toLowerCase();
+  const query = el.inputManualSearch ? el.inputManualSearch.value : '';
   el.manualSecCards.forEach(card => {
-    const sec = card.dataset.manualSec || '';
-    const secMatch = query ? true : (manualActiveSection === 'all' || sec === manualActiveSection);
-    const textMatch = !query || card.textContent.toLowerCase().includes(query);
-    card.classList.toggle('hidden', !(secMatch && textMatch));
+    card.classList.toggle('hidden', !isManualSectionShown(card.dataset.manualSec || '', card.textContent, manualActiveSection, query));
   });
 }
 
@@ -2996,24 +2987,19 @@ function initListeners() {
     el.settingsModal.classList.add('hidden');
   });
   el.btnSaveAuthKey.addEventListener('click', () => {
-    const raw = el.inputAuthKey.value.trim();
-    const cleanHex = raw.replace(/[^A-Fa-f0-9]/g, '');
-    if (cleanHex.length !== 16 && cleanHex.length !== 32) {
-      alert('Please enter either a 16-character BLE Auth Key (starting with 8) OR a 32-character Nespresso SQLite pairing_key.');
+    const saved = session.saveAuthKey(el.inputAuthKey.value);
+    if (saved === null) {
+      alert(INVALID_AUTH_KEY_MESSAGE);
       return;
     }
-    const saved = setStoredAuthKey(cleanHex);
     el.inputAuthKey.value = saved;
     el.settingsModal.classList.add('hidden');
     showToast(`Saved Auth Key: ${saved}`);
-    log(`Saved Auth Key: ${saved}`, 'info');
   });
 
   el.btnPairNewDevice.addEventListener('click', async () => {
-    const newKey = generateValidNespressoKeyHex();
-    setStoredAuthKey(newKey);
+    const newKey = session.createPairingKey();
     el.inputAuthKey.value = newKey;
-    log(`Generated new Nespresso 0x8X PairingKey: ${newKey}`, 'info');
     if (state.isConnected) {
       try {
         await performAuthHandshake(true);

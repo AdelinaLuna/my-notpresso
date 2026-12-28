@@ -2214,6 +2214,50 @@ test('Feature [#38]: app.js imports every core export it uses', () => {
   }
 });
 
+test('Feature [#44]: the factory reset command is written only after the confirmation resolves true', async () => {
+  const { createSession } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const writes = [];
+  const session = createSession({ log() {}, write: async (uuid, bytes) => writes.push([uuid.substring(4, 8), [...bytes]]) });
+
+  for (const answer of [false, undefined, 'yes', 1]) assert.equal(await session.factoryReset(async () => answer), false);
+  await assert.rejects(session.factoryReset(async () => { throw new Error('dialog failed'); }));
+  await assert.rejects(async () => session.factoryReset());
+  assert.deepEqual(writes, []);
+
+  assert.equal(await session.factoryReset(async (warning) => /clears the stored pairing key/.test(warning)), true);
+  assert.deepEqual(writes, [['3a42', [0x03, 0x07, 0x00]]]);
+});
+
+test('Feature [#44]: saving an auth key accepts 16 or 32 hex chars and stores nothing otherwise', async () => {
+  const { createSession } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const logs = [];
+  const session = createSession({ storage, log: (msg) => logs.push(msg) });
+
+  for (const bad of ['', 'abc', '82C15F832A86443', '82C15F832A8644370']) assert.equal(session.saveAuthKey(bad), null, bad);
+  assert.equal(stored.size, 0);
+  assert.deepEqual(logs, []);
+
+  assert.equal(session.saveAuthKey(' 12:34:56:78:9a:bc:de:f0 '), '823456789ABCDEF0');
+  assert.equal(stored.get('notpresso_auth_key'), '823456789ABCDEF0');
+  assert.deepEqual(logs, ['Saved Auth Key: 823456789ABCDEF0']);
+
+  const key = session.createPairingKey();
+  assert.match(key, /^8[0-9A-F]{15}$/);
+  assert.equal(stored.get('notpresso_auth_key'), key);
+  assert.equal(logs.at(-1), `Generated new Nespresso 0x8X PairingKey: ${key}`);
+});
+
+test('Feature [#44]: a manual search looks in every section, otherwise the chosen section filters', async () => {
+  const { isManualSectionShown, manualPdfUrl } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/manual.js')).href);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'all', ''), true);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'specs', ''), false);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'specs', '  LUNGO '), true);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'brew', 'descal'), false);
+  assert.equal(manualPdfUrl(19), 'documentation/NespressoExpertEN350G.pdf#page=19');
+});
+
 test('Feature [#38]: both UIs start from the same dial calibration', async () => {
   const session = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
   const { PRESET_DRINK_DEFAULTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/protocol.js')).href);

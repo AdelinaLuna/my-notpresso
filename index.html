@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="src/ui/views/maintenance.css">
   <link rel="stylesheet" href="src/ui/views/settings.css">
   <link rel="stylesheet" href="src/ui/views/logs.css">
+  <link rel="stylesheet" href="src/ui/views/manual.css">
 </head>
 <body>
   <!-- m3e-theme stays a direct child of body: it then themes the whole document, snackbar included. -->
@@ -34,6 +35,7 @@
           <span slot="title">Notpresso</span>
           <span slot="subtitle" id="appVersion"></span>
           <m3e-button slot="trailing" id="btnConnect" variant="filled">Connect</m3e-button>
+          <m3e-icon-button slot="trailing" id="btnManual" aria-label="User manual"></m3e-icon-button>
           <m3e-icon-button slot="trailing" id="btnSettings" aria-label="Settings. Hold 3 seconds for BLE logs"></m3e-icon-button>
         </m3e-app-bar>
         <!-- A full-width line: faults must stay readable at 360px, which the app bar subtitle cannot do. -->

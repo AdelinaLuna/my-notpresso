@@ -17,4 +17,5 @@ export function log(message, type = 'info') {
 }
 
 export const logEntries = () => entries;
+export const clearLog = () => { entries.length = 0; };
 export const onLog = (fn) => listeners.add(fn);

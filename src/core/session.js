@@ -1,12 +1,14 @@
 // Notpresso connection session: auth key, handshake, initial reads, dial calibration and disconnect reset.
 // Pure: no DOM, no browser globals. The caller passes BLE I/O, storage and logging in.
 
-import { BLE_UUIDS, DEFAULT_AUTH_KEY, PRESET_DRINK_DEFAULTS, parseAuthKeyInput, hexToBytes, bytesToHex } from './protocol.js';
+import { BLE_UUIDS, DEFAULT_AUTH_KEY, PRESET_DRINK_DEFAULTS, parseAuthKeyInput, generateValidNespressoKeyHex, hexToBytes, bytesToHex } from './protocol.js';
 import { readStoredAuthKey, writeStoredAuthKey, readMachineDialVolumes, writeMachineDialVolumes } from './store.js';
 
 export const DIAL_PROFILE_FACTORY = { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 };
 export const DIAL_PROFILE_APP = { 0: 25, 1: 40, 2: 80, 3: 40, 4: 140, 5: 230 };
 export const DIAL_COFFEE_DRINK_MAP = { 0: 'ristretto', 1: 'espresso', 2: 'lungo', 3: 'americano' };
+export const INVALID_AUTH_KEY_MESSAGE = 'Please enter either a 16-character BLE Auth Key (starting with 8) OR a 32-character Nespresso SQLite pairing_key.';
+export const FACTORY_RESET_WARNING = 'Send BLE Factory Reset [03 07 00] to the Nespresso Expert? This clears the stored pairing key and resets rotary dial cup volumes to factory defaults.';
 
 /**
  * Records one dial cup size and updates the matching preset defaults. Returns null when the volume is
@@ -89,6 +91,37 @@ export function createSession(deps) {
     const normalized = normalizeAuthKey(hexStr);
     writeStoredAuthKey(storage, normalized);
     return normalized;
+  }
+
+  // A key typed by the user: null (nothing stored) unless it has 16 or 32 hex characters.
+  function saveAuthKey(rawInput) {
+    const clean = rawInput.replace(/[^A-Fa-f0-9]/g, '');
+    if (clean.length !== 16 && clean.length !== 32) return null;
+    const saved = setAuthKey(clean);
+    log(`Saved Auth Key: ${saved}`, 'info');
+    return saved;
+  }
+
+  // Stores a new random key; authenticate(true) then enrols it.
+  function createPairingKey() {
+    const key = generateValidNespressoKeyHex();
+    setAuthKey(key);
+    log(`Generated new Nespresso 0x8X PairingKey: ${key}`, 'info');
+    return key;
+  }
+
+  // The only sender of the reset command: nothing is written unless `confirm(warning)` resolves true.
+  async function factoryReset(confirm) {
+    if ((await confirm(FACTORY_RESET_WARNING)) !== true) return false;
+    const payload = new Uint8Array([0x03, 0x07, 0x00]);
+    log(`Sending FactoryResetAdapter.PAYLOAD to 06aa3a42: ${bytesToHex(payload)}`, 'tx');
+    try {
+      await write(BLE_UUIDS.CHAR_COMMAND, payload);
+    } catch (err) {
+      log(`Factory reset error: ${err.message}`, 'err');
+      throw err;
+    }
+    return true;
   }
 
   async function authenticate(forceOnboarding = false) {
@@ -184,5 +217,5 @@ export function createSession(deps) {
     }
   }
 
-  return { getAuthKey, setAuthKey, normalizeAuthKey, authenticate, readInitialTelemetry };
+  return { getAuthKey, setAuthKey, normalizeAuthKey, saveAuthKey, createPairingKey, factoryReset, authenticate, readInitialTelemetry };
 }
