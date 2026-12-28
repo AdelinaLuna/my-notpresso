@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.14.13`** — Shows a live 10-minute countdown after emptying the system (the machine is blocked by hardware) and adds an Emptying System / Frost Protection guide.
 - **`v0.14.12`** — Auth Key extractor writes a safer `.env` file from backup values.
 - **`v0.14.11`** — Auth Key extractor no longer passes terminal control characters from backup files to your screen.
 - **`v0.14.10`** — Safer Auth Key extraction from Android backups and database files.
@@ -36,6 +37,9 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.14.13` — `2026-12-28`
+- **`app.js`, `index.html`, `styles.css`, `tests/test_app.js`**: Starts a 10-minute emptying lockout on the `06aa3a12` transition `7 (STEAM_OUT) -> 9 (POWER_SAVE)`, persisted in `localStorage` (`notpresso_emptying_lockout_until`) and shown as a live mm:ss warning on the main screen; screen readers get only the start and end messages. The LED banner no longer shows "Standby / OFF" during the lockout. Adds the "Emptying the System / Frost Protection" guide card beside the Descaling Guide (Manual p. 16).
 
 ### `v0.14.12` — `2026-12-28`
 - **`scripts/extract_auth_key.py`, `tests/test_python.py`**: Removed quotes, backslashes, `$`, backticks and non-printable characters from backup values written to `.env` (Fixes `#53`).
