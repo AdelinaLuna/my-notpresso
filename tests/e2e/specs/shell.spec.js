@@ -1,0 +1,222 @@
+// Behaviour of the new app shell only (no Classic counterpart).
+import { test, expect } from '@playwright/test';
+import { openApp } from '../support/app.js';
+
+const TABS = ['brew', 'craft', 'saved', 'machine'];
+const navItem = (page, tab) => page.locator(`m3e-nav-item[data-tab="${tab}"]:visible`);
+const theme = (page) => page.locator('m3e-theme');
+const settingsSheet = (page) => page.locator('#sheet-settings');
+const logsSheet = (page) => page.locator('#sheet-logs');
+const isOpen = (locator, open) => expect(locator).toHaveJSProperty('open', open);
+const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+async function hold(page, locator, ms) {
+  await locator.hover();
+  await page.mouse.down();
+  await page.clock.runFor(ms);
+  await page.mouse.up();
+}
+
+for (const [width, height, nav] of [[360, 374, 'navBar'], [412, 915, 'navBar'], [1280, 800, 'navRail']]) {
+  test(`four tabs switch with the ${nav} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openApp(page);
+    await expect(page.locator(`#${nav} m3e-nav-item`)).toHaveCount(4);
+    await expect(page.locator('m3e-nav-item:visible')).toHaveCount(4); // only one of bar and rail shows
+    await expect(page.locator('#tab-brew')).toBeVisible();
+    for (const tab of [...TABS].reverse()) {
+      await navItem(page, tab).click();
+      await expect(navItem(page, tab)).toHaveAttribute('selected', '');
+      for (const other of TABS) await expect(page.locator(`#tab-${other}`)).toBeVisible({ visible: other === tab });
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+    }
+    // Both navigations share the selection.
+    await expect(page.locator('m3e-nav-item[data-tab="brew"][selected]')).toHaveCount(2);
+  });
+}
+
+test('faults stay visible on every tab', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.pushStatus({ binFull: true, sliderOpen: true, stock: 3 });
+  for (const tab of TABS) {
+    await navItem(page, tab).click();
+    await ui.expectMachineState('Ready (Bin Full, Slider Open, Stock Low)');
+    await expect(page.locator('#appBar')).toHaveAttribute('data-health', 'error');
+  }
+  await machine.pushStatus({ descale: true });
+  await ui.expectMachineState('Ready (Descale)');
+  await expect(page.locator('#appBar')).toHaveAttribute('data-health', 'warning');
+  await machine.pushStatus({});
+  await expect(page.locator('#appBar')).toHaveAttribute('data-health', 'ok');
+});
+
+test('the connect button disconnects again', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.connect();
+  await expect(page.locator('#btnConnect')).toHaveText('Disconnect');
+  await page.locator('#btnConnect').click();
+  await expect(page.locator('#appBar')).toHaveAttribute('data-connection', 'disconnected');
+  await expect(page.locator('#btnConnect')).toHaveText('Connect');
+});
+
+test('theme follows the system in Auto, and a chosen scheme survives reload', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openApp(page);
+  await expect(theme(page)).toHaveAttribute('scheme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
+
+  await page.locator('#btnSettings').click();
+  const choice = (scheme) => page.locator(`m3e-button[data-scheme="${scheme}"]`);
+  await choice('light').click();
+  await expect(theme(page)).toHaveAttribute('scheme', 'light');
+  await expect(choice('light')).toHaveAttribute('selected', '');
+  await choice('light').click(); // tapping the chosen one must not unselect it
+  await expect(choice('light')).toHaveAttribute('selected', '');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('notpresso_m3_prefs')))).toEqual({ scheme: 'light' });
+
+  await page.reload();
+  await expect(theme(page)).toHaveAttribute('scheme', 'light');
+  await page.locator('#btnSettings').click();
+  await choice('auto').click();
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
+});
+
+test('an unreadable saved theme falls back to dark', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.addInitScript(() => localStorage.setItem('notpresso_m3_prefs', '{broken'));
+  await openApp(page);
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
+});
+
+test('Android Back closes the settings sheet without leaving the app', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#btnSettings').click();
+  await isOpen(settingsSheet(page), true);
+  await page.goBack();
+  await isOpen(settingsSheet(page), false);
+  expect(new URL(page.url()).pathname).toBe('/');
+});
+
+test('closing a sheet from the UI leaves no history entry behind', async ({ page }) => {
+  await openApp(page);
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#btnSettings').click();
+    await isOpen(settingsSheet(page), true);
+    await settingsSheet(page).getByRole('button', { name: 'Close' }).click();
+    await isOpen(settingsSheet(page), false);
+  }
+  await page.goBack(); // the page before the app
+  expect(page.url()).toBe('about:blank');
+});
+
+test('a sheet opened from a sheet replaces it, and one Back returns to the app', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#btnSettings').click();
+  await page.getByRole('button', { name: 'BLE logs', exact: true }).click();
+  await isOpen(logsSheet(page), true);
+  await isOpen(settingsSheet(page), false);
+  await page.goBack();
+  await isOpen(logsSheet(page), false);
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
+});
+
+test('holding Settings for 3 s opens the logs, a short press opens Settings', async ({ page }) => {
+  await page.clock.install();
+  await openApp(page);
+  await hold(page, page.locator('#btnSettings'), 3100);
+  await isOpen(logsSheet(page), true);
+  await isOpen(settingsSheet(page), false);
+  await expect(logsSheet(page)).toContainText('initialized');
+  await page.goBack();
+  await isOpen(logsSheet(page), false);
+
+  await hold(page, page.locator('#btnSettings'), 500);
+  await isOpen(settingsSheet(page), true);
+  await isOpen(logsSheet(page), false);
+});
+
+test('holding the logo for 3 s forces an update; letting go early does not', async ({ page }) => {
+  await page.clock.install();
+  await openApp(page);
+  await hold(page, page.locator('#btnLogo'), 2000);
+  await page.clock.runFor(3000);
+  expect(page.url()).not.toContain('refresh=');
+
+  await page.locator('#btnLogo').hover();
+  await page.mouse.down();
+  await page.clock.runFor(3100);
+  await page.waitForURL(/\?refresh=\d+/);
+});
+
+test('the confirm dialog resolves by button, and Back cancels it', async ({ page }) => {
+  await openApp(page);
+  const ask = () => page.evaluate(async () => {
+    const { confirmDialog } = await import('/src/ui/overlay.js');
+    window.answer = undefined;
+    confirmDialog({ title: 'Reset?', message: 'Sure?', confirmLabel: 'Reset' }).then((v) => { window.answer = v; });
+  });
+  const answer = () => page.evaluate(() => window.answer);
+  const dialog = page.locator('m3e-dialog');
+
+  await ask();
+  await dialog.getByRole('button', { name: 'Reset' }).click();
+  await expect.poll(answer).toBe(true);
+  await expect(dialog).toHaveCount(0);
+
+  await ask();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(answer).toBe(false);
+
+  await ask();
+  await isOpen(dialog, true);
+  await page.goBack();
+  await expect.poll(answer).toBe(false);
+  expect(new URL(page.url()).pathname).toBe('/');
+});
+
+test('answering a dialog above a sheet leaves the sheet open', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#btnSettings').click();
+  await isOpen(settingsSheet(page), true);
+  await page.evaluate(async () => {
+    const { confirmDialog } = await import('/src/ui/overlay.js');
+    confirmDialog({ title: 'Reset?', message: 'Sure?' });
+  });
+  await page.locator('m3e-dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('m3e-dialog')).toHaveCount(0);
+  await isOpen(settingsSheet(page), true);
+  await page.goBack();
+  await isOpen(settingsSheet(page), false);
+  expect(new URL(page.url()).pathname).toBe('/');
+});
+
+test('without Web Bluetooth, Connect explains why', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'bluetooth', { value: undefined }));
+  await page.goto('/');
+  await page.locator('#btnConnect').click();
+  await expect(page.locator('m3e-dialog')).toContainText('Web Bluetooth API is not available');
+  await page.locator('m3e-dialog').getByRole('button', { name: 'OK' }).click();
+  await expect(page.locator('m3e-dialog')).toHaveCount(0);
+});
+
+test.describe('offline', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('the whole shell loads with the network off', async ({ page, context }) => {
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(String(err)));
+    await openApp(page);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 });
+    await context.setOffline(true);
+    await page.reload();
+    await page.waitForFunction(() => customElements.get('m3e-nav-bar'));
+    await navItem(page, 'machine').click();
+    await expect(page.locator('#tab-machine')).toBeVisible();
+    await page.locator('#btnSettings').click();
+    await isOpen(settingsSheet(page), true);
+    expect(errors).toEqual([]);
+  });
+});

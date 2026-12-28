@@ -1,0 +1,4 @@
+/* logs view styles. */
+.log { margin: 0; padding: 0; list-style: none; font: 0.75rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+.log li[data-type="warn"] { color: var(--app-status-warning); }
+.log li[data-type="err"] { color: var(--md-sys-color-error); }

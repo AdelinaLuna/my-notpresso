@@ -1,0 +1,89 @@
+// View mount contract.
+//
+// Each file in src/ui/views/ exports `mount(root, ctx)`. The shell calls it once at startup, before any
+// connection, for every view (hidden tabs included). `root` is an empty element the view owns. A view
+// renders from ctx.state and re-renders on events; it never touches another view's DOM. Its styles go in
+// the .css file of the same name. Add new files to ASSETS in sw.js (tests/test_app.js checks this).
+//
+// Events (ctx.on / ctx.emit):
+//   'connection'  connect, disconnect or scanning changed (reset timers and workflows on disconnect)
+//   'value'       one decoded characteristic; see decodeValue() in src/core/telemetry.js for the shapes
+//                 ('status', 'slider', 'command-response', 'schedule', ...)
+//   'dial'        a dial cup size was read on connect; preset defaults changed
+//   'recipes'     the saved library changed (emitted by ctx.saveRecipes)
+//   'edit-recipe' { id }  from Saved or Brew; Craft loads that entry of state.savedRecipes (#39-#41).
+//                 The sender also calls ctx.showTab('craft').
+// Views may add their own. Handlers may be async; errors are logged and shown.
+//
+// Shared services:
+//   state, storage, log(msg, type), sleep(ms)
+//   read(uuid), write(uuid, bytes)     queued GATT I/O; feed a read into handleValue(uuid, bytes)
+//   authenticate(force), getAuthKey(), setAuthKey(hex)
+//   requireConnection()                false (with a snackbar) when not connected
+//   snackbar(text)
+//   confirm({ title, message, confirmLabel, cancelLabel, danger }) -> Promise<boolean>
+//   sheet(id, title) -> { element, body, open(), close() }   bottom sheet, Android Back closes it
+//   showTab('brew' | 'craft' | 'saved' | 'machine')
+//   saveRecipes()                      persists state.savedRecipes and emits 'recipes'
+// Icons: import { icon } from '../icons.js'. Elements: import { h } from '../dom.js'.
+import { state, saveSavedRecipes } from '../core/store.js';
+import { log } from './log.js';
+import { createSheet, confirmDialog } from './overlay.js';
+import { createConnection } from './connection.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const snackbar = (text) => globalThis.M3eSnackbar.open(text, { duration: 3400 });
+
+export function createContext({ showTab }) {
+  const handlers = new Map();
+  const report = (name, error) => {
+    log(`${name} handler error: ${error.message}`, 'err');
+    snackbar(`Error: ${error.message}`);
+  };
+  const emit = (name, detail) => {
+    for (const handler of handlers.get(name) ?? []) {
+      try {
+        Promise.resolve(handler(detail)).catch((error) => report(name, error));
+      } catch (error) {
+        report(name, error);
+      }
+    }
+  };
+
+  const connection = createConnection({
+    state, storage: localStorage, log, sleep, emit, snackbar,
+    alert: (message) => confirmDialog({ title: 'Bluetooth unavailable', message, cancelLabel: null })
+  });
+  const { ble, session } = connection;
+
+  return {
+    state,
+    storage: localStorage,
+    log,
+    sleep,
+    read: ble.read,
+    write: ble.write,
+    handleValue: connection.handleValue,
+    toggleConnection: connection.toggle, // the app bar's Connect button
+    authenticate: session.authenticate,
+    getAuthKey: session.getAuthKey,
+    setAuthKey: session.setAuthKey,
+    requireConnection() {
+      if (!state.isConnected) snackbar('Please connect to the machine first!');
+      return state.isConnected;
+    },
+    snackbar,
+    confirm: confirmDialog,
+    sheet: createSheet,
+    showTab,
+    saveRecipes() {
+      saveSavedRecipes(localStorage, state.savedRecipes);
+      emit('recipes');
+    },
+    on(name, handler) {
+      if (!handlers.has(name)) handlers.set(name, []);
+      handlers.get(name).push(handler);
+    },
+    emit
+  };
+}

@@ -1,17 +1,17 @@
-// Page driver for the current UI at `/`. Scenarios call these actions, never raw selectors.
-// A second UI gets its own driver with the same method names.
+// Page driver for the Classic UI (classic.html). Scenarios call these actions, never raw selectors.
+// The new UI's driver (drivers/next/) has the same method names.
 import { expect } from '@playwright/test';
 
 const TAB_PANE = { brew: 'tab-presets', custom: 'tab-custom', bloom: 'tab-bloom', saved: 'tab-saved', machine: 'tab-machine' };
 
-export function currentUi(page, machine) {
+export function classicUi(page, machine) {
   const byId = (id) => page.locator(`#${id}`);
   const dialog = (accept) => page.once('dialog', (d) => (accept ? d.accept() : d.dismiss()));
   const libraryItem = (name) => page.locator('#libraryList .recipe-item', { hasText: name });
 
   return {
     async open() {
-      await page.goto('/');
+      await page.goto('/classic.html');
       await expect(byId('btnConnect')).toBeVisible();
     },
 

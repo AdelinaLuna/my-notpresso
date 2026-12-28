@@ -7,60 +7,20 @@
  */
 
 import {
-  BLE_UUIDS, SYSTEM_RINSE_STEPS, DEFAULT_AUTH_KEY, PRESET_DRINK_DEFAULTS, generateValidNespressoKeyHex,
-  parseAuthKeyInput, hexToBytes, bytesToHex, selectBit, getBitBoolean,
-  parseStockThresholdBytes, parseFaultRecordBytes, parseCupVolumeMl, buildSetRecipePayload, buildProgrammedBrewPayload
+  BLE_UUIDS, SYSTEM_RINSE_STEPS, PRESET_DRINK_DEFAULTS, generateValidNespressoKeyHex,
+  bytesToHex, parseCupVolumeMl, buildSetRecipePayload, buildProgrammedBrewPayload
 } from './src/core/protocol.js';
 
-import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readStoredAuthKey, writeStoredAuthKey, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
+import { state, DEFAULT_FAVORITE_RECIPES, loadSavedRecipes, saveSavedRecipes, readMachineDialVolumes, writeMachineDialVolumes, readEmptyingLockout, writeEmptyingLockout, clearEmptyingLockout } from './src/core/store.js';
 import { createBle } from './src/core/ble.js';
+import { APP_VERSION } from './src/core/version.js';
+import { MACHINE_STATES, decodeValue, parseCommandResponse, describeLedTelematics } from './src/core/telemetry.js';
+import { createSession, applyDialVolume, applySavedDialVolumes, resetConnectionState, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP } from './src/core/session.js';
 
-const APP_VERSION = '0.14.15';
 const LOGO_HOLD_REFRESH_SEC = 3;
 // M3-only settings live here; recipes and the auth key stay on their Classic keys.
 const M3_PREFS_STORAGE_KEY = 'notpresso_m3_prefs';
 
-
-
-/**
- * Machine operational state enum (Byte 1 & 0x0F of 06aa3a12, bits 12..15)
- */
-const MACHINE_STATES = {
-  0:  { label: 'Resetting',         isBusy: false },
-  1:  { label: 'Heating Up',        isBusy: true  },
-  2:  { label: 'Ready',             isBusy: false },
-  3:  { label: 'Descale Ready',     isBusy: false },
-  4:  { label: 'Brewing',           isBusy: true  },
-  5:  { label: 'Advanced Menu',     isBusy: false },
-  6:  { label: 'Descaling',         isBusy: true  },
-  7:  { label: 'Steaming Out',      isBusy: true  },
-  8:  { label: 'Error',             isBusy: false },
-  9:  { label: 'Standby (Sleep)',   isBusy: false },
-  10: { label: 'Overheated',        isBusy: false },
-  11: { label: 'Diagnostic Mode',   isBusy: false },
-  12: { label: 'BLE Settings',      isBusy: false },
-  13: { label: 'Factory Resetting', isBusy: true  },
-  14: { label: 'Hardness Menu',     isBusy: false },
-  15: { label: 'Standby Menu',      isBusy: false }
-};
-
-/**
- * CommandResponse (06aa3a52) rejection subcodes when responseCode == 0x24 (CONDITIONS_NOT_FULFILLED)
- */
-const CONDITION_NOT_FULFILLED_REASONS = {
-  0x01: 'Invalid machine state for this command.',
-  0x02: 'Invalid machine state (standby or busy).',
-  0x03: 'Spent capsule container is full! Please empty the bin.',
-  0x04: 'Obstacle detected in slider or brewing unit!',
-  0x05: 'Descaling mode is active.',
-  0x06: 'Previous action has not finished yet.',
-  0x07: 'Current action cannot be aborted.',
-  0x08: 'Capsule slider is OPEN — please close the slider!',
-  0x09: 'No scheduled brew is active.',
-  0x10: 'Pump is already running.',
-  0x11: 'Brewing unit motor is currently moving.',
-  0x12: 'Capsule not changed — open & close the slider to insert a fresh capsule!'
-};
 
 
 // 3. DOM Elements Cache
@@ -313,20 +273,15 @@ const sleep = (ms) => new Promise(res => setTimeout(res, ms));
 
 
 function normalizeAuthKeyInput(rawInput) {
-  const { key, fromDbHash } = parseAuthKeyInput(rawInput);
-  if (fromDbHash) log(`Converted 32-char DB pairing_key -> 16-char BLE Auth Key: ${key}`, 'info');
-  return key;
+  return session.normalizeAuthKey(rawInput);
 }
 
 function getStoredAuthKey() {
-  const stored = readStoredAuthKey(localStorage);
-  return stored ? normalizeAuthKeyInput(stored) : DEFAULT_AUTH_KEY;
+  return session.getAuthKey();
 }
 
 function setStoredAuthKey(hexStr) {
-  const normalized = normalizeAuthKeyInput(hexStr);
-  writeStoredAuthKey(localStorage, normalized);
-  return normalized;
+  return session.setAuthKey(hexStr);
 }
 
 // 6. Saved library persistence (state and storage live in src/core/store.js)
@@ -349,6 +304,18 @@ const ble = createBle({
   afterConnect: () => readInitialTelemetry()
 });
 
+// Auth handshake and initial reads live in src/core/session.js.
+const session = createSession({
+  state,
+  storage: localStorage,
+  log: (msg, type) => log(msg, type),
+  sleep: (ms) => sleep(ms),
+  read: (uuid) => readBleCharacteristic(uuid),
+  write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
+  onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes),
+  onDialVolume: (targetIdx, volMl) => applyMachineCupTargetVolume(targetIdx, volMl)
+});
+
 function writeBleCharacteristic(uuid, uint8Bytes) { return ble.write(uuid, uint8Bytes); }
 function readBleCharacteristic(uuid) { return ble.read(uuid); }
 function clearCharacteristicListeners() { ble.clearListeners(); }
@@ -363,97 +330,12 @@ async function connectBle() {
   return ble.connect();
 }
 
-async function performAuthHandshake(forceOnboarding = false) {
-  const authKeyHex = getStoredAuthKey();
-
-  // Check 06aa3a51 PairingKeyState
-  try {
-    const keyBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_AUTH_TYPE);
-    if (keyBytes && keyBytes.length >= 1) {
-      state.pairingKeyStateByte = keyBytes[0];
-      log(`[06aa3a51] PairingKeyState = ${keyBytes[0]} (${keyBytes[0] === 2 ? 'PRESENT' : 'ABSENT'})`, 'rx');
-    } else {
-      log('[06aa3a51] Empty PairingKeyState response', 'warn');
-    }
-  } catch (e) {
-    log(`[06aa3a51] Read failed: ${e.message}`, 'warn');
-  }
-
-  if (forceOnboarding || state.pairingKeyStateByte === 0 || state.pairingKeyStateByte === 1) {
-    log('Writing TX Level [0x01] (LOW_LEVEL) to 06aa3a61 for onboarding...', 'tx');
-    try {
-      await writeBleCharacteristic(BLE_UUIDS.CHAR_TX_LEVEL, new Uint8Array([0x01]));
-      await sleep(200);
-    } catch (e) {
-      log(`TX Level [0x01] note: ${e.message}`, 'warn');
-    }
-  }
-
-  const authBytes = hexToBytes(authKeyHex);
-  if (authBytes.length === 8) {
-    authBytes[0] = (authBytes[0] & 0x0F) | 0x80;
-  }
-
-  log(`Writing 8-byte Auth Key to 06aa3a41: ${bytesToHex(authBytes)}`, 'tx');
-  await writeBleCharacteristic(BLE_UUIDS.CHAR_AUTH, authBytes);
-  await sleep(200);
-
-  if (forceOnboarding || state.pairingKeyStateByte === 0 || state.pairingKeyStateByte === 1) {
-    log('Writing TX Level [0x00] (DEFAULT_LEVEL) to 06aa3a61 to commit onboarding...', 'tx');
-    try {
-      await writeBleCharacteristic(BLE_UUIDS.CHAR_TX_LEVEL, new Uint8Array([0x00]));
-      await sleep(150);
-    } catch (e) {
-      log(`TX Level [0x00] note: ${e.message}`, 'warn');
-    }
-  }
+function performAuthHandshake(forceOnboarding = false) {
+  return session.authenticate(forceOnboarding);
 }
 
-async function readInitialTelemetry() {
-  for (const uuid of [
-    BLE_UUIDS.CHAR_MACHINE_STATUS,
-    BLE_UUIDS.CHAR_SLIDER,
-    BLE_UUIDS.CHAR_AUTH_TYPE,
-    BLE_UUIDS.CHAR_SERIAL,
-    BLE_UUIDS.CHAR_MACHINE_INFO,
-    BLE_UUIDS.CHAR_USER_SETTINGS,
-    BLE_UUIDS.CHAR_SCHEDULE,
-    BLE_UUIDS.CHAR_STOCK,
-    BLE_UUIDS.CHAR_STOCK_THRESHOLD
-  ]) {
-    try {
-      const bytes = await readBleCharacteristic(uuid);
-      if (bytes) handleRawCharacteristicBytes(uuid, bytes);
-      await sleep(120);
-    } catch (err) {
-      log(`Initial read ${uuid.substring(4, 8)} failed: ${err.message}`, 'warn');
-    }
-  }
-
-  if (state.characteristics.has(BLE_UUIDS.CHAR_CUP_TARGET) && state.characteristics.has(BLE_UUIDS.CHAR_CUP_VOLUME)) {
-    for (const targetIdx of [0, 1, 2, 3, 4, 5]) {
-      try {
-        state.lastCupTargetIdx = targetIdx;
-        const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
-        log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)}`, 'tx');
-        await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-        await sleep(120);
-        const volBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
-        if (volBytes && volBytes.length >= 2) {
-          const vol = ((volBytes[0] & 0xFF) << 8) | (volBytes[1] & 0xFF);
-          applyMachineCupTargetVolume(targetIdx, vol);
-          log(`[06aa3a24 Dial ${targetIdx}] ${vol} ml (${bytesToHex(volBytes)})`, 'rx');
-        } else {
-          log(`[06aa3a24 Dial ${targetIdx}] Empty/short response (${volBytes ? volBytes.length : 0}B)`, 'warn');
-        }
-      } catch (err) {
-        log(`Initial dial ${targetIdx} read failed: ${err.message}`, 'warn');
-      }
-    }
-    state.lastCupTargetIdx = null;
-  } else {
-    log('Rotary dial characteristics (3a14/3a24) not available on this GATT connection.', 'warn');
-  }
+function readInitialTelemetry() {
+  return session.readInitialTelemetry();
 }
 
 
@@ -529,7 +411,6 @@ function updateStockThresholdDisplay(threshVal, syncInput = false) {
 }
 
 
-const DIAL_COFFEE_DRINK_MAP = { 0: 'ristretto', 1: 'espresso', 2: 'lungo', 3: 'americano' };
 const DIAL_COFFEE_CHIP_LABELS = { 0: 'Ristretto', 1: 'Espresso', 2: 'Lungo' };
 
 function syncCupTargetOptionUI(targetIdx, volMl) {
@@ -543,24 +424,13 @@ function syncCupTargetOptionUI(targetIdx, volMl) {
 }
 
 function loadMachineDialVolumes() {
-  const saved = readMachineDialVolumes(localStorage);
-  if (!saved) return false;
-  let loadedAny = false;
-  for (let i = 0; i <= 5; i += 1) {
-    if (typeof saved[i] === 'number') {
-      applyMachineCupTargetVolume(i, saved[i], false);
-      loadedAny = true;
-    }
-  }
-  return loadedAny;
+  return applySavedDialVolumes(readMachineDialVolumes(localStorage), (i, vol) => applyMachineCupTargetVolume(i, vol, false));
 }
 
 function applyMachineCupTargetVolume(targetIdx, volMl, persist = true) {
-  if (typeof volMl !== 'number' || Number.isNaN(volMl) || volMl < 10 || volMl > 500) return;
-  if (state.machineDialVolumes) state.machineDialVolumes[targetIdx] = volMl;
-  if (persist && state.machineDialVolumes) {
-    writeMachineDialVolumes(localStorage, state.machineDialVolumes);
-  }
+  const applied = applyDialVolume(state, targetIdx, volMl, persist ? localStorage : null);
+  if (!applied) return;
+  const { updatedDrink } = applied;
 
   syncCupTargetOptionUI(targetIdx, volMl);
   if (el.selectCupTarget && parseInt(el.selectCupTarget.value, 10) === targetIdx) {
@@ -576,22 +446,6 @@ function applyMachineCupTargetVolume(targetIdx, volMl, persist = true) {
     }
   }
 
-  let updatedDrink = null;
-  const coffeeDrink = DIAL_COFFEE_DRINK_MAP[targetIdx];
-  if (coffeeDrink && volMl >= 15 && volMl <= 130) {
-    PRESET_DRINK_DEFAULTS[coffeeDrink].coffeeMl = volMl;
-    if (state.presetTweaks && state.presetTweaks[coffeeDrink]) {
-      state.presetTweaks[coffeeDrink].coffeeMl = volMl;
-    }
-    updatedDrink = coffeeDrink;
-  } else if (targetIdx === 4 && volMl >= 25 && volMl <= 300) {
-    PRESET_DRINK_DEFAULTS.americano.waterMl = volMl;
-    if (state.presetTweaks && state.presetTweaks.americano) {
-      state.presetTweaks.americano.waterMl = volMl;
-    }
-    updatedDrink = 'americano';
-  }
-
   Array.from(el.presetDrinkCards || []).forEach(card => {
     const key = card.dataset && card.dataset.drink;
     if (!key) return;
@@ -605,84 +459,37 @@ function applyMachineCupTargetVolume(targetIdx, volMl, persist = true) {
   });
 }
 
+// Decoding lives in src/core/telemetry.js; this renders each decoded value into the Classic DOM.
 function handleRawCharacteristicBytes(uuid, bytes) {
-  if (!bytes || bytes.length === 0) {
-    log(`[BLE RX ${uuid ? uuid.substring(4, 8) : '?'}] Empty payload`, 'warn');
+  if (uuid === BLE_UUIDS.CHAR_CMD_RESPONSE && bytes && bytes.length) {
+    decodeCommandResponse(bytes);
     return;
   }
+  const value = decodeValue(state, uuid, bytes, log);
+  if (!value) return;
 
-  if (uuid === BLE_UUIDS.CHAR_MACHINE_STATUS && bytes.length >= 2) {
-    // Decode 48-bit MachineStatus bitfield (06aa3a12)
-    const bootloaderActive = getBitBoolean(bytes, 0);
-    const pairingState = selectBit(bytes, 1, 2);
-    const errorPresent = getBitBoolean(bytes, 3);
-    const descalingNeeded = getBitBoolean(bytes, 5);
-    const waterTankEmpty = getBitBoolean(bytes, 7);
-    const capsuleContainerFull = getBitBoolean(bytes, 9);
-    const stateCode = selectBit(bytes, 12, 15);
-    const capsuleStockLow = bytes.length >= 4 ? getBitBoolean(bytes, 16) : false;
+  if (value.type === 'status') {
+    const { prevState, stateCode, pairingState, schedActive, waterTankEmpty, descalingNeeded } = value;
+    if (value.emptyingFinished) startEmptyingLockout();
 
-    const prevState = state.machineState;
-    state.machineState = stateCode;
-    state.waterTankEmpty = waterTankEmpty;
-    state.capsuleContainerFull = capsuleContainerFull;
-    state.descalingNeeded = descalingNeeded;
-    state.errorPresent = errorPresent;
-    state.capsuleStockLow = capsuleStockLow;
-    if (prevState === 7 && stateCode === 9) startEmptyingLockout();
-
-    let schedActive = false;
-    if (bytes.length >= 4) {
-      const stockCount = selectBit(bytes, 17, 26);
-      schedActive = getBitBoolean(bytes, 27);
-      updateCapsuleStockDisplay(stockCount < 1023 ? stockCount : null, false);
+    if (schedActive !== null) {
+      updateCapsuleStockDisplay(state.capsuleStock, false);
       if (!schedActive) {
         el.badgeScheduleStatus.textContent = 'Idle';
       } else if (!el.badgeScheduleStatus.textContent.startsWith('In ')) {
         el.badgeScheduleStatus.textContent = 'Timer Active';
       }
     }
-    if (bytes.length >= 6) {
-      const sliderOpen = !getBitBoolean(bytes, 46);
-      const obstacleDetected = getBitBoolean(bytes, 47);
-      state.sliderOpen = sliderOpen;
-      state.obstacleDetected = obstacleDetected;
-      el.chipSliderState.textContent = sliderOpen ? 'Open' : 'Closed';
-    }
+    if (value.hasSlider) el.chipSliderState.textContent = state.sliderOpen ? 'Open' : 'Closed';
 
     el.valDescaleStatus.textContent = descalingNeeded ? 'Descale Needed!' : 'OK';
-
-    const warnings = [];
-    if (waterTankEmpty) warnings.push('Water Empty');
-    if (capsuleContainerFull) warnings.push('Bin Full');
-    if (descalingNeeded) warnings.push('Descale');
-    if (errorPresent) warnings.push('Error');
-    if (state.obstacleDetected) warnings.push('Obstacle');
-
-    const mState = MACHINE_STATES[stateCode] || { label: `State ${stateCode}`, isBusy: false };
-    const statusLabel = warnings.length > 0 ? `${mState.label} (${warnings.join(', ')})` : mState.label;
-    el.chipMachineState.textContent = statusLabel;
+    el.chipMachineState.textContent = value.label;
     el.chipPairingState.textContent = pairingState === 2
       ? (state.capsuleStock !== null && state.capsuleStock < 1023 ? `Auth OK • ${state.capsuleStock}` : 'Auth OK (2)')
       : `Unpaired (${pairingState})`;
 
     refreshLedTelematicsBanner();
     syncDescaleStepFromTelemetry(prevState, stateCode, waterTankEmpty, descalingNeeded);
-
-    const telematicsFields = [
-      `lid=${state.sliderOpen ? 'OPEN' : 'CLOSED'}`,
-      `tank=${waterTankEmpty ? 'EMPTY' : 'OK'}`,
-      `bin=${capsuleContainerFull ? 'FULL' : 'OK'}`,
-      `stock=${state.capsuleStock === null ? 'OFF' : state.capsuleStock}${capsuleStockLow ? '!' : ''}`,
-      `sched=${schedActive ? 1 : 0}`,
-      `pair=${pairingState}`,
-      `obs=${state.obstacleDetected ? 1 : 0}`,
-      `boot=${bootloaderActive ? 1 : 0}`
-    ];
-    if (bytes.length >= 5) {
-      telematicsFields.push(`evt=${selectBit(bytes, 28, 29)}/${selectBit(bytes, 30, 31)}/${selectBit(bytes, 32, 33)}`);
-    }
-    log(`[06aa3a12 Status] ${bytesToHex(bytes)} -> ${statusLabel} | ${telematicsFields.join(', ')}`, 'rx');
 
     // Handle active multi-stage workflows on state transitions!
     Promise.resolve(handleWorkflowStatusUpdate(prevState, stateCode, waterTankEmpty)).catch((err) => {
@@ -692,14 +499,11 @@ function handleRawCharacteristicBytes(uuid, bytes) {
       showToast(`Workflow error: ${err.message}`);
     });
 
-  } else if (uuid === BLE_UUIDS.CHAR_SLIDER) {
-    const isOpen = bytes[0] === 0x00;
-    state.sliderOpen = isOpen;
+  } else if (value.type === 'slider') {
+    const isOpen = value.open;
     el.chipSliderState.textContent = isOpen ? 'Open' : 'Closed';
     refreshLedTelematicsBanner();
     updateDescaleGuideUI();
-    const stateLabel = (MACHINE_STATES[state.machineState] || {}).label || `State ${state.machineState}`;
-    log(`[06aa3a22 Slider] ${isOpen ? 'OPEN' : 'CLOSED'} (${bytesToHex(bytes)}) | lid=${isOpen ? 'OPEN' : 'CLOSED'}, state=${stateLabel}`, 'rx');
     const pending = state.pendingStage2Split;
     if (pending && pending.awaitingSliderCycle) {
       if (isOpen) {
@@ -712,44 +516,25 @@ function handleRawCharacteristicBytes(uuid, bytes) {
       }
     }
 
-  } else if (uuid === BLE_UUIDS.CHAR_AUTH_TYPE) {
-    const code = bytes[0];
-    state.pairingKeyStateByte = code;
-    el.chipPairingState.textContent = code === 2 ? 'Auth OK (2)' : `Unpaired (${code})`;
-    log(`[06aa3a51 PairingKeyState] ${code} (${code === 2 ? 'PRESENT' : 'ABSENT'})`, 'rx');
+  } else if (value.type === 'auth-type') {
+    el.chipPairingState.textContent = value.code === 2 ? 'Auth OK (2)' : `Unpaired (${value.code})`;
 
-  } else if (uuid === BLE_UUIDS.CHAR_CMD_RESPONSE) {
-    decodeCommandResponse(bytes);
-
-  } else if (uuid === BLE_UUIDS.CHAR_SCHEDULE && bytes.length >= 6) {
-    // Active scheduled brew (06aa3a32): 4B seconds BE, 1B temp, 1B scheduleType
-    const sec = ((bytes[0] & 0xFF) << 24) | ((bytes[1] & 0xFF) << 16) | ((bytes[2] & 0xFF) << 8) | (bytes[3] & 0xFF);
-    const tempCode = bytes[4] & 0xFF;
-    const typeCode = bytes[5] & 0xFF;
-    if (sec > 0 && sec < 86400) {
-      const mins = Math.ceil(sec / 60);
-      el.badgeScheduleStatus.textContent = `In ${mins}m (0x0${typeCode})`;
-      showToast(`Scheduled brew active: ${mins} min remaining`);
+  } else if (value.type === 'schedule') {
+    if (value.minutes !== null) {
+      el.badgeScheduleStatus.textContent = `In ${value.minutes}m (0x0${value.typeCode})`;
+      showToast(`Scheduled brew active: ${value.minutes} min remaining`);
     } else {
       el.badgeScheduleStatus.textContent = 'No Timer';
     }
-    log(`[06aa3a32 Schedule] ${sec}s remaining, temp=${tempCode}, type=${typeCode}`, 'rx');
 
-  } else if (uuid === BLE_UUIDS.CHAR_USER_SETTINGS && bytes.length >= 3) {
-    // User configuration (06aa3a44): [standbyHi, standbyLo, waterHardness]
-    const standbySec = ((bytes[0] & 0xFF) << 8) | (bytes[1] & 0xFF);
-    const hardness = bytes[2] & 0xFF;
-    if ([540, 1800, 7200, 28800].includes(standbySec)) {
-      el.selectStandbyDelay.value = String(standbySec);
+  } else if (value.type === 'user-settings') {
+    if ([540, 1800, 7200, 28800].includes(value.standbySec)) {
+      el.selectStandbyDelay.value = String(value.standbySec);
     }
-    if (hardness >= 0 && hardness <= 4) {
-      state.waterHardnessLevel = hardness;
-      el.selectWaterHardness.value = String(hardness);
-    }
-    log(`[06aa3a44 UserSettings] Standby=${standbySec}s (${Math.round(standbySec / 60)}m), WaterHardness=Level ${hardness}`, 'rx');
+    if (value.hardness >= 0 && value.hardness <= 4) el.selectWaterHardness.value = String(value.hardness);
 
-  } else if (uuid === BLE_UUIDS.CHAR_CUP_VOLUME && bytes.length >= 2) {
-    const vol = ((bytes[0] & 0xFF) << 8) | (bytes[1] & 0xFF);
+  } else if (value.type === 'cup-volume') {
+    const vol = value.volMl;
     if (!isWritingDial && vol >= 10 && vol <= 500) {
       const targetIdx = state.lastCupTargetIdx !== null && state.lastCupTargetIdx !== undefined
         ? state.lastCupTargetIdx
@@ -759,48 +544,26 @@ function handleRawCharacteristicBytes(uuid, bytes) {
       el.valCupTargetMl.textContent = `${vol} ml`;
       showToast(`Dial volume read: ${vol} ml`);
     }
-    log(`[06aa3a24 CupVolume] ${vol} ml (${bytesToHex(bytes)})`, 'rx');
 
-  } else if (uuid === BLE_UUIDS.CHAR_SERIAL) {
-    const ascii = Array.from(bytes).map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '').join('').trim();
-    state.serialNumber = ascii || bytesToHex(bytes);
+  } else if (value.type === 'serial') {
     el.valSerial.textContent = state.serialNumber;
-    log(`[06aa3a31 Serial] ${state.serialNumber}`, 'rx');
 
-  } else if (uuid === BLE_UUIDS.CHAR_MACHINE_INFO && bytes.length >= 8) {
-    const hw = `${bytes[0]}.${bytes[1]}`;
-    const fw = `${bytes[4]}.${bytes[5]} (BLE ${bytes[6]}.${bytes[7]})`;
-    state.firmwareVersion = `FW ${fw} / HW ${hw}`;
+  } else if (value.type === 'machine-info') {
     el.valFirmware.textContent = state.firmwareVersion;
-    log(`[06aa3a21 MachineInfo] ${state.firmwareVersion}`, 'rx');
 
-  } else if (uuid === BLE_UUIDS.CHAR_STOCK && bytes.length >= 2) {
-    // CapsuleStock (06aa3a15): 2B BE uint16 (0..1000 active, 0xFFFF disabled)
-    const rawStock = ((bytes[0] & 0xFF) << 8) | (bytes[1] & 0xFF);
-    const stockVal = (rawStock === 0xFFFF || rawStock > 1000) ? null : rawStock;
-    updateCapsuleStockDisplay(stockVal, true);
-    log(`[06aa3a15 CapsuleStock] ${stockVal === null ? 'DISABLED (0xFFFF)' : `${stockVal} capsules`}`, 'rx');
+  } else if (value.type === 'stock') {
+    updateCapsuleStockDisplay(state.capsuleStock, true);
 
-  } else if (uuid === BLE_UUIDS.CHAR_STOCK_THRESHOLD && bytes.length >= 2) {
-    const thresh = parseStockThresholdBytes(bytes);
-    updateStockThresholdDisplay(thresh, true);
-    log(`[06aa3a25 StockThreshold] ${thresh === null ? 'DISABLED' : `${thresh} capsules`} (${bytesToHex(bytes)})`, 'rx');
+  } else if (value.type === 'threshold') {
+    updateStockThresholdDisplay(state.capsuleStockThreshold, true);
 
-  } else if (uuid === BLE_UUIDS.CHAR_ERROR_INFO && bytes.length >= 2) {
-    const rec = parseFaultRecordBytes(bytes, state.selectedErrorSlot);
-    state.lastErrorRecord = rec;
-    if (el.valFaultRecord && rec) el.valFaultRecord.textContent = rec.summary;
-    log(`[06aa3a23 ErrorInfo] ${rec ? rec.summary : '--'} (${bytesToHex(bytes)})`, 'rx');
-  } else {
-    log(`[BLE RX ${uuid ? uuid.substring(4, 8) : '?'}] Unhandled/short (${bytes.length}B): ${bytesToHex(bytes)}`, 'warn');
+  } else if (value.type === 'error-record') {
+    if (el.valFaultRecord && value.record) el.valFaultRecord.textContent = value.record.summary;
   }
 }
 
 function decodeCommandResponse(bytes) {
-  const hex = bytesToHex(bytes);
-  // Check both 20-byte SDK layout (bytes[3]=code, bytes[4]=subcode) and 4-byte layout (bytes[2]=code, bytes[3]=subcode)
-  let respCode = bytes.length >= 5 ? bytes[3] : (bytes.length >= 4 ? bytes[2] : bytes[0]);
-  let subCode = bytes.length >= 5 ? bytes[4] : (bytes.length >= 4 ? bytes[3] : 0);
+  const { hex, respCode, subCode, rejection, ack, needsSliderCycle } = parseCommandResponse(bytes);
 
   const rejectCommand = (reason) => {
     log(`[06aa3a52 Command Rejected] ${reason} (${hex})`, 'err');
@@ -824,24 +587,19 @@ function decodeCommandResponse(bytes) {
     showToast(reason);
   };
 
-  if (respCode === 0x36) {
-    rejectCommand('Command rejected: Volume out of hardware range (0x36).');
-  } else if (respCode === 0x24) {
-    if (subCode === 0x12 && state.pendingStage2Split && !state.pendingStage2Split.awaitingSliderCycle) {
-      const pending = state.pendingStage2Split;
-      pending.awaitingSliderCycle = true;
-      pending.sawSliderOpen = false;
-      clearInterval(state.brewInterval);
-      state.isBrewing = false;
-      if (el.brewModalTitle) el.brewModalTitle.textContent = 'Open & Close Slider for Stage 2';
-      if (el.brewModalSub) el.brewModalSub.textContent = `Hardware requires slider cycle before ${pending.stage2.label}. Open & close slider now...`;
-      log(`[06aa3a52] Stage 2 paused (0x24 0x12): waiting for slider OPEN -> CLOSED before ${pending.stage2.label} (${hex})`, 'warn');
-      showToast('Open & close slider to start Stage 2!');
-      return;
-    }
-    const reason = CONDITION_NOT_FULFILLED_REASONS[subCode] || `Condition not fulfilled (0x24, subcode 0x${subCode.toString(16)})`;
-    rejectCommand(reason);
-  } else if (respCode === 0x20 || (bytes[0] & 0xF0) === 0x80) {
+  if (needsSliderCycle && state.pendingStage2Split && !state.pendingStage2Split.awaitingSliderCycle) {
+    const pending = state.pendingStage2Split;
+    pending.awaitingSliderCycle = true;
+    pending.sawSliderOpen = false;
+    clearInterval(state.brewInterval);
+    state.isBrewing = false;
+    if (el.brewModalTitle) el.brewModalTitle.textContent = 'Open & Close Slider for Stage 2';
+    if (el.brewModalSub) el.brewModalSub.textContent = `Hardware requires slider cycle before ${pending.stage2.label}. Open & close slider now...`;
+    log(`[06aa3a52] Stage 2 paused (0x24 0x12): waiting for slider OPEN -> CLOSED before ${pending.stage2.label} (${hex})`, 'warn');
+    showToast('Open & close slider to start Stage 2!');
+  } else if (rejection) {
+    rejectCommand(rejection);
+  } else if (ack) {
     log(`[06aa3a52 CommandResponse] ACK / DONE (${hex})`, 'rx');
   } else {
     log(`[06aa3a52 CommandResponse] code=0x${respCode.toString(16)} sub=0x${subCode.toString(16)} (${hex})`, 'rx');
@@ -854,16 +612,7 @@ async function disconnectBle() {
 }
 
 function onDisconnected() {
-  if (!state.isConnected && !state.isScanning && !state.isBrewing && !state.activeWorkflow && state.characteristics.size === 0) {
-    return;
-  }
-  state.isConnected = false;
-  state.isScanning = false;
-  state.isBrewing = false;
-  state.activeWorkflow = null;
-  state.pendingStage2Split = null;
-  state.lastTelematicsTitle = null;
-  if (state.machineState === 7) state.machineState = 2; // stale STEAM_OUT must not pair with a later 9 into a false lockout
+  if (!resetConnectionState(state)) return;
   clearInterval(state.brewInterval);
   clearInterval(state.soakInterval);
   dismissPostBrewModal();
@@ -2441,9 +2190,7 @@ function restoreCuratedFavorites() {
   }
 }
 
-// Machine Dial Quick Profiles
-const DIAL_PROFILE_FACTORY = { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 };
-const DIAL_PROFILE_APP = { 0: 25, 1: 40, 2: 80, 3: 40, 4: 140, 5: 230 };
+// Machine Dial Quick Profiles (values in src/core/session.js)
 
 function dialMatchesProfile(dialMap, profileMap) {
   if (!dialMap || !profileMap) return false;
@@ -2539,119 +2286,6 @@ const WATER_HARDNESS_INFO = {
   3: { label: 'Level 3: Hard (Default, >25 °fH / >14 °dH)', cups: 1500 },
   4: { label: 'Level 4: Very Hard (>38 °fH / >21 °dH)', cups: 1000 }
 };
-
-function describeLedTelematics({ stateCode, descalingNeeded, waterTankEmpty, capsuleContainerFull, sliderOpen, capsuleStockLow, errorPresent, obstacleDetected, lockoutActive }) {
-  if (stateCode === 8 || errorPresent || obstacleDetected) {
-    return {
-      level: 'err', blink: true, showDescale: !!descalingNeeded,
-      title: obstacleDetected ? 'Maintenance LED Alert — Obstacle Detected' : 'Maintenance LED Alert — Hardware Error',
-      desc: obstacleDetected
-        ? 'Obstacle detected in slider or brewing unit. Open slider and clear chamber.'
-        : 'Fault detected. Check capsule chamber/water tank or power-cycle machine.'
-    };
-  }
-  if (stateCode === 10) {
-    return {
-      level: 'err', blink: true, showDescale: false,
-      title: 'Maint LED ON • Brew OFF • Temp Fast Blink',
-      desc: 'Machine overheating or below 0°C — wait a few minutes to stabilize.'
-    };
-  }
-  if (lockoutActive && !(MACHINE_STATES[stateCode] || {}).isBusy) {
-    return {
-      level: 'warn', blink: false, showDescale: !!descalingNeeded,
-      title: 'Emptying Lockout Active — Machine Blocked',
-      desc: 'Hardware blocks brewing for 10 minutes after emptying. Wait for the countdown to end.'
-    };
-  }
-  if (stateCode === 6) {
-    return {
-      level: 'warn', blink: true, showDescale: true,
-      title: 'Ristretto Blink • Maint LED Steady ON',
-      desc: 'Descaling / Rinsing pump active. Press Brew anytime to pause.'
-    };
-  }
-  if (stateCode === 3) {
-    return {
-      level: 'warn', blink: true, showDescale: true,
-      title: 'Ristretto Blink • Maint LED Blinking',
-      desc: waterTankEmpty
-        ? 'Descaling paused — tank empty. Empty tray, rinse & refill 1.2 L fresh water, then press Brew.'
-        : 'Descaling Mode Ready / Paused — press Brew on machine to start or resume.'
-    };
-  }
-  if (stateCode === 5) {
-    return {
-      level: 'warn', blink: true, showDescale: true,
-      title: 'Both Dials Flashing — Settings Mode Active',
-      desc: 'Ristretto=Descale • Espresso=Empty System • Lungo=Reset • Americano=Hardness • Drop=Auto-Off • All=BT.'
-    };
-  }
-  if (waterTankEmpty || capsuleContainerFull) {
-    const reasons = [];
-    if (waterTankEmpty) reasons.push('water tank is empty');
-    if (capsuleContainerFull) reasons.push('capsule container is full');
-    return {
-      level: 'err', blink: false, showDescale: !!descalingNeeded,
-      title: 'Brew OFF • Maintenance LED Steady ON',
-      desc: `Action required: ${reasons.join(' and ')}.`
-    };
-  }
-  if (descalingNeeded) {
-    return {
-      level: 'warn', blink: true, showDescale: true,
-      title: 'Brew ON • Maintenance LED Slow Blinking',
-      desc: 'Descaling is required (~20 min cycle with 2 Nespresso descaling units).'
-    };
-  }
-  if (sliderOpen) {
-    return {
-      level: 'warn', blink: false, showDescale: false,
-      title: 'Capsule Slider OPEN',
-      desc: 'Slide closed before starting or scheduling any brew.'
-    };
-  }
-  if (capsuleStockLow) {
-    return {
-      level: 'warn', blink: false, showDescale: false,
-      title: 'Nespresso Front LED ON — Low Capsule Stock',
-      desc: 'Remaining capsule stock is at or below the configured alert threshold.'
-    };
-  }
-  if (stateCode === 1) {
-    return {
-      level: 'ok', blink: true, showDescale: false,
-      title: 'Lights Blinking — Heating Up (~25–30s)',
-      desc: 'Thermoblock warming; steady lights indicate ready.'
-    };
-  }
-  if (stateCode === 4) {
-    return {
-      level: 'ok', blink: true, showDescale: false,
-      title: 'Brewing in Progress',
-      desc: 'Extraction active. Keep cup under outlet until complete.'
-    };
-  }
-  if (stateCode === 7) {
-    return {
-      level: 'warn', blink: true, showDescale: false,
-      title: 'Steaming Out / Emptying System',
-      desc: 'Purging internal circuit (machine remains locked 10 min after emptying).'
-    };
-  }
-  if (stateCode === 9) {
-    return {
-      level: 'ok', blink: false, showDescale: !!descalingNeeded,
-      title: 'LEDs Off — Standby / OFF Mode',
-      desc: 'Machine is OFF. Hold Brew 6s for Settings Mode or turn dial/press Brew to wake.'
-    };
-  }
-  return {
-    level: 'ok', blink: false, showDescale: false,
-    title: 'Steady Lights — Machine is Ready',
-    desc: 'All sensors normal. Ready to brew.'
-  };
-}
 
 function refreshLedTelematicsBanner() {
   updateLedTelematicsBanner({

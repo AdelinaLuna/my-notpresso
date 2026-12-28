@@ -3,6 +3,10 @@
 import { defineConfig } from '@playwright/test';
 
 const PORT = 4173;
+const VIEWPORTS = {
+  phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true },
+  cover: { viewport: { width: 360, height: 374 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+};
 
 export default defineConfig({
   testDir: './specs',
@@ -19,14 +23,11 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/index.html`,
     reuseExistingServer: !process.env.CI,
   },
-  projects: [
-    {
-      name: 'phone',
-      use: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true },
-    },
-    {
-      name: 'cover',
-      use: { viewport: { width: 360, height: 374 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
-    },
-  ],
+  // Every scenario runs against both UIs. Shell and component-page specs have no Classic counterpart.
+  projects: ['classic', 'next'].flatMap((ui) => Object.entries(VIEWPORTS).map(([name, use]) => ({
+    name: `${ui}-${name}`,
+    use,
+    metadata: { ui },
+    testIgnore: ui === 'classic' ? ['**/shell.spec.js', '**/m3e-test-page.spec.js'] : [],
+  }))),
 });

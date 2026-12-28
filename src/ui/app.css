@@ -1,0 +1,75 @@
+/* Shell layout on top of @m3e/web. Colours come from the m3e theme; only the two status tints are ours. */
+:not(:defined) { visibility: hidden; } /* no unstyled flash before the component bundle loads */
+
+html { color-scheme: dark; --app-status-connected: #7DDA8C; --app-status-warning: #FFB74D; }
+html[data-scheme="light"] { color-scheme: light; --app-status-connected: #146C2E; --app-status-warning: #9A5B00; }
+body { margin: 0; font-family: system-ui, sans-serif; }
+[hidden] { display: none !important; }
+
+.shell {
+  display: grid;
+  grid-template: "bar" auto "main" 1fr "nav" auto / minmax(0, 1fr);
+  min-height: 100dvh;
+}
+#appBar { grid-area: bar; position: sticky; top: 0; z-index: 2; background: var(--md-sys-color-surface); }
+main { grid-area: main; min-width: 0; padding: 16px; }
+.tab { display: flex; flex-direction: column; gap: 16px; max-width: 840px; margin-inline: auto; }
+.tab h2 { margin: 0 0 8px; font-size: 1.125rem; font-weight: 500; }
+.placeholder { display: block; margin-bottom: 16px; }
+
+#btnLogo, #btnSettings { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#btnLogo img { width: 32px; height: 32px; pointer-events: none; }
+#appStatus {
+  margin: 0; padding: 2px 16px 4px; min-height: 1.25rem; font-size: 0.875rem; line-height: 1.25rem;
+  color: var(--md-sys-color-on-surface-variant);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+#appBar[data-health="ok"] #appStatus { color: var(--app-status-connected); }
+#appBar[data-health="warning"] #appStatus { color: var(--app-status-warning); }
+#appBar[data-health="error"] #appStatus { color: var(--md-sys-color-error); }
+.icon { width: 24px; height: 24px; fill: currentColor; }
+
+/* Bottom bar on narrow screens, rail on wide ones. Four 112px items would not fit a 360px phone. */
+#navBar {
+  grid-area: nav; position: sticky; bottom: 0; z-index: 2; width: 100%;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--md-sys-color-surface-container);
+  --m3e-nav-bar-vertical-item-width: 80px;
+}
+#navRail { display: none; }
+
+@media (min-width: 600px) {
+  .shell { grid-template: "bar bar" auto "nav main" 1fr / auto minmax(0, 1fr); }
+  #navBar { display: none; }
+  /* 91px = app bar + one status line. */
+  #navRail { display: flex; grid-area: nav; position: sticky; top: 91px; align-self: start; height: calc(100dvh - 91px); }
+}
+
+/* Short screens (cover display, landscape phone). */
+@media (max-height: 500px) {
+  m3e-app-bar { --m3e-app-bar-small-container-height: 48px; }
+  #navBar { --m3e-nav-bar-height: 56px; }
+  #navRail { top: 75px; height: calc(100dvh - 75px); --m3e-nav-rail-top-space: 4px; }
+  main { padding: 8px 16px; }
+}
+
+/* Snackbar above the navigation bar. */
+m3e-snackbar {
+  --m3e-snackbar-min-width: min(344px, calc(100% - 32px));
+  --m3e-snackbar-margin: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 600px) { m3e-snackbar { --m3e-snackbar-margin: 16px; } }
+
+/* Sheets. The extra bottom padding keeps the last control clear of Chrome's toolbar (assumed 56px);
+   --m3e-bottom-sheet-padding-block would pad the header with it too. */
+.sheet-header { display: flex; align-items: center; justify-content: space-between; }
+.sheet-header h2 { margin: 0; font-size: 1.25rem; font-weight: 500; }
+.sheet-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-block-end: calc(56px + env(safe-area-inset-bottom, 0px)); }
+.sheet-body h3 { margin: 8px 0 0; font-size: 0.875rem; font-weight: 500; }
+.sheet-body p { margin: 0; }
+.sheet-body a { color: var(--md-sys-color-primary); }
+
+m3e-button.danger {
+  --m3e-filled-button-container-color: var(--md-sys-color-error);
+  --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
+}

@@ -18,14 +18,17 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
+// The Classic UI (classic.html + app.js) stays as the porting reference until promotion.
+const CLASSIC_HTML = fs.readFileSync(path.join(ROOT_DIR, 'classic.html'), 'utf8');
 const INDEX_HTML = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
-const PROTOCOL_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/protocol.js'), 'utf8');
-const STORE_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/store.js'), 'utf8');
-const BLE_JS = fs.readFileSync(path.join(ROOT_DIR, 'src/core/ble.js'), 'utf8');
+const CORE_DIR = path.join(ROOT_DIR, 'src/core');
+// protocol and store first: later modules read their constants.
+const CORE_FIRST = ['protocol.js', 'store.js'];
+const CORE_FILES = [...CORE_FIRST, ...fs.readdirSync(CORE_DIR).filter((f) => f.endsWith('.js') && !CORE_FIRST.includes(f)).sort()];
 // vm runs classic scripts: strip module syntax and load core modules + app into one global scope.
-const APP_SCRIPT = [PROTOCOL_JS, STORE_JS, BLE_JS, APP_JS]
-  .map((src) => src.replace(/^export (?=const |function )/gm, '').replace(/^import [^;]*? from '[^']+';$/gm, ''))
+const APP_SCRIPT = [...CORE_FILES.map((f) => fs.readFileSync(path.join(CORE_DIR, f), 'utf8')), APP_JS]
+  .map((src) => src.replace(/^export (?=const |function |async function )/gm, '').replace(/^import [^;]*? from '[^']+';$/gm, ''))
   .join('\n');
 const SW_JS = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
 const DOC_PAIRING = fs.readFileSync(
@@ -264,7 +267,7 @@ function createAppHarness(options = {}) {
   // Extract all id="..." tags from index.html
   const tagRe = /<(input|select|button|div|span|p|small|main|h2|h3|h4|iframe|details)([^>]*)>/gi;
   let m;
-  while ((m = tagRe.exec(INDEX_HTML)) !== null) {
+  while ((m = tagRe.exec(CLASSIC_HTML)) !== null) {
     const tag = m[1].toLowerCase();
     const attrs = parseAttributes(m[2]);
     if (!attrs.id) continue;
@@ -275,7 +278,7 @@ function createAppHarness(options = {}) {
 
   // Extract <select> options cleanly so selectCupTarget / selectWaterHardness work realistically
   const selectRe = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
-  while ((m = selectRe.exec(INDEX_HTML)) !== null) {
+  while ((m = selectRe.exec(CLASSIC_HTML)) !== null) {
     const selAttrs = parseAttributes(m[1]);
     const body = m[2];
     const selEl = byId.get(selAttrs.id) || createMockElement('select', selAttrs);
@@ -995,8 +998,9 @@ test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Clas
 });
 
 test('Feature [#33]: M3 Settings links back to Classic at ../ and M3-only prefs use notpresso_m3_prefs', () => {
-  const settings = INDEX_HTML.slice(INDEX_HTML.indexOf('<div id="settingsModal"'), INDEX_HTML.indexOf('settings-version-tag'));
-  assert.match(settings, /<a href="\.\.\/"[^>]*>Switch to Classic UI<\/a>/);
+  const settings = fs.readFileSync(path.join(ROOT_DIR, 'src/ui/views/settings.js'), 'utf8');
+  assert.match(settings, /href: '\.\.\/' \}, 'Switch to Classic UI'/);
+  assert.match(fs.readFileSync(path.join(ROOT_DIR, 'src/ui/theme.js'), 'utf8'), /PREFS_KEY = 'notpresso_m3_prefs'/);
   const h = createAppHarness();
   assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
 });
@@ -1029,7 +1033,7 @@ test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 f
   assert.equal(h.getState().waterHardnessLevel, 3);
   assert.equal(h.getEl().selectWaterHardness.value, '3');
   assert.equal(h.eval('WATER_HARDNESS_INFO')[3].cups, 1500);
-  assert.match(INDEX_HTML, /<option value="3" selected>Level 3 \(Hard/);
+  assert.match(CLASSIC_HTML, /<option value="3" selected>Level 3 \(Hard/);
   assert.match(DOC_PAIRING, /Brewing button for 6 seconds[\s\S]*?Lungo[\s\S]*?Temperature dial to maximum/);
 });
 
@@ -1214,21 +1218,21 @@ test('Features [v0.5.0–v0.6.0]: Per-cup temp overrides, recipe reorder, and ex
 });
 
 test('Structural Contract: UI layout & required IDs intact for overhaul readiness', () => {
-  const tabMachineIdx = INDEX_HTML.indexOf('<main id="tab-machine"');
-  const diagIdx = INDEX_HTML.indexOf('Machine Diagnostics & Maintenance');
-  const dialIdx = INDEX_HTML.indexOf('Physical Rotary Dial Cup Sizes');
-  const settingsIdx = INDEX_HTML.indexOf('<div id="settingsModal"');
-  const factoryBtnIdx = INDEX_HTML.indexOf('btnBleFactoryReset');
+  const tabMachineIdx = CLASSIC_HTML.indexOf('<main id="tab-machine"');
+  const diagIdx = CLASSIC_HTML.indexOf('Machine Diagnostics & Maintenance');
+  const dialIdx = CLASSIC_HTML.indexOf('Physical Rotary Dial Cup Sizes');
+  const settingsIdx = CLASSIC_HTML.indexOf('<div id="settingsModal"');
+  const factoryBtnIdx = CLASSIC_HTML.indexOf('btnBleFactoryReset');
   assert.ok(tabMachineIdx < diagIdx && diagIdx < dialIdx, 'Diagnostics card sits first in #tab-machine');
   assert.ok(settingsIdx < factoryBtnIdx, 'Factory reset sits inside #settingsModal');
-  assert.equal(INDEX_HTML.includes('btnOpenOnboarding'), false);
+  assert.equal(CLASSIC_HTML.includes('btnOpenOnboarding'), false);
 
   const h = createAppHarness();
   const ver = h.eval('APP_VERSION');
   assert.match(ver, /^\d+\.\d+\.\d+$/);
   assert.equal(h.getEl().badgeAppVersion.textContent, `v${ver}`);
-  assert.ok(INDEX_HTML.indexOf('id="badgeAppVersion"') < INDEX_HTML.indexOf('</header>'), 'Version badge sits in main header');
-  assert.equal(INDEX_HTML.includes(ver), false, 'index.html must not hardcode APP_VERSION');
+  assert.ok(CLASSIC_HTML.indexOf('id="badgeAppVersion"') < CLASSIC_HTML.indexOf('</header>'), 'Version badge sits in main header');
+  assert.equal(CLASSIC_HTML.includes(ver), false, 'index.html must not hardcode APP_VERSION');
   assert.equal(SW_JS.includes(ver), false, 'sw.js must not hardcode APP_VERSION');
 });
 
@@ -1307,8 +1311,8 @@ test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order sw
   assert.equal(defaults['great-americano'].waterTemp, 1);
   assert.equal(defaults['great-americano'].coffeeTemp, 2);
   assert.equal(defaults['great-americano'].actionLabel, 'Brew');
-  assert.equal(INDEX_HTML.includes('class="mini-pill">Split-Temp'), false);
-  assert.equal(INDEX_HTML.includes('id="btnGreatAmericanoPreset" class="drink-card highlight-card"'), false);
+  assert.equal(CLASSIC_HTML.includes('class="mini-pill">Split-Temp'), false);
+  assert.equal(CLASSIC_HTML.includes('id="btnGreatAmericanoPreset" class="drink-card highlight-card"'), false);
 
   txs.length = 0;
   await h.ctx.executePresetDrink('hotwater', false);
@@ -2078,14 +2082,14 @@ test('Feature [#17]: lockout overrides tank text in state 9 but not busy state 7
 test('Feature [#17]: lockout restored on reload announces the blocked state to screen readers', () => {
   const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: String(Date.now() + 120000) } });
   assert.match(h.getEl().emptyingLockoutAnnounce.textContent, /^Machine blocked for 2 minutes after emptying/);
-  assert.doesNotMatch(INDEX_HTML, /id="emptyingLockoutCountdown"[^>]*aria-hidden/, 'countdown must not carry aria-hidden');
+  assert.doesNotMatch(CLASSIC_HTML, /id="emptyingLockoutCountdown"[^>]*aria-hidden/, 'countdown must not carry aria-hidden');
 });
 
 test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide with required copy', () => {
-  const descaleIdx = INDEX_HTML.indexOf('id="cardDescalingGuide"');
-  const emptyIdx = INDEX_HTML.indexOf('id="cardEmptyingSystem"');
+  const descaleIdx = CLASSIC_HTML.indexOf('id="cardDescalingGuide"');
+  const emptyIdx = CLASSIC_HTML.indexOf('id="cardEmptyingSystem"');
   assert.ok(descaleIdx !== -1 && emptyIdx > descaleIdx, 'card follows Descaling Guide');
-  const card = INDEX_HTML.slice(emptyIdx, INDEX_HTML.indexOf('</main>', emptyIdx));
+  const card = CLASSIC_HTML.slice(emptyIdx, CLASSIC_HTML.indexOf('</main>', emptyIdx));
   assert.match(card, /Steam may come out of outlet\./);
   assert.match(card, /The machine remains blocked for 10 minutes after emptying!/);
   assert.match(card, /Hold the <strong>Brew<\/strong> button for 6 seconds/);
@@ -2136,6 +2140,96 @@ test('Feature [#34]: sw.js precaches the vendored bundle and the test page', asy
   await installed;
   assert.ok(added.includes('./vendor/m3e/all.min.js'), 'precache lists the vendored bundle');
   assert.ok(added.includes('./m3e-test.html'), 'precache lists the test page');
+});
+
+// =========================================================================
+// New app shell (#38)
+// =========================================================================
+
+const listFiles = (dir) => fs.readdirSync(path.join(ROOT_DIR, dir), { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile()).map((e) => path.relative(ROOT_DIR, path.join(e.parentPath, e.name)));
+
+// Every same-origin file index.html loads, following stylesheets, scripts, images and ES imports.
+function shellFiles() {
+  const found = new Set(['index.html']);
+  const queue = [...INDEX_HTML.matchAll(/(?:href|src)="([^"#]+)"/g)].map((m) => m[1]);
+  while (queue.length) {
+    const file = queue.pop();
+    if (found.has(file)) continue;
+    found.add(file);
+    if (!file.endsWith('.js') || file.startsWith('vendor/')) continue;
+    const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    for (const m of src.matchAll(/^(?:import|export)\b[^;]*?from '([^']+)';/gm)) {
+      queue.push(path.join(path.dirname(file), m[1]));
+    }
+  }
+  return [...found];
+}
+
+test('Feature [#38]: sw.js precaches everything the new shell loads, and not the Classic reference', () => {
+  const files = shellFiles();
+  for (const expected of ['src/ui/main.js', 'src/ui/views/brew.js', 'src/core/telemetry.js', 'vendor/m3e/all.min.js']) {
+    assert.ok(files.includes(expected), `the walk reaches ${expected}`);
+  }
+  const assets = SW_JS.slice(SW_JS.indexOf('const ASSETS = ['), SW_JS.indexOf('];'));
+  for (const file of new Set([...files, ...listFiles('src')])) {
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, file)), `${file} exists`);
+    assert.ok(assets.includes(`'./${file}'`), `sw.js precaches ${file}`);
+  }
+  assert.doesNotMatch(assets, /classic\.html|'\.\/app\.js'|'\.\/styles\.css'/);
+  assert.doesNotMatch(INDEX_HTML, /classic\.html|app\.js/, 'the new shell neither links nor loads the Classic reference');
+});
+
+test('Feature [#38]: the new shell has no inline styles, emojis, remote URLs or HTML string injection', () => {
+  for (const file of ['index.html', ...listFiles('src/ui')]) {
+    const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    assert.doesNotMatch(src, /\sstyle=|\.style\.|(?<![-\w])style:|<style/, `${file}: inline style`);
+    assert.doesNotMatch(src, /\p{Extended_Pictographic}/u, `${file}: emoji`);
+    assert.doesNotMatch(src, /(?:src|href)\s*[=:]\s*["'](?:https?:)?\/\/|url\(\s*["']?(?:https?:)?\/\/|@import|from '(?:https?:)?\/\//, `${file}: remote URL`);
+    assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML/, `${file}: build elements with h()`);
+  }
+});
+
+test('Feature [#38]: the new shell has a mount point per view and uses core modules, never app.js', () => {
+  for (const tab of ['brew', 'craft', 'saved', 'machine']) assert.ok(INDEX_HTML.includes(`id="tab-${tab}"`), tab);
+  for (const view of ['brew', 'craft', 'saved', 'machine', 'maintenance']) assert.ok(INDEX_HTML.includes(`data-view="${view}"`), view);
+  for (const file of listFiles('src/ui')) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT_DIR, file), 'utf8'), /from '[./]*app\.js'/, file);
+  }
+  for (const file of CORE_FILES) {
+    const code = fs.readFileSync(path.join(CORE_DIR, file), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
+    assert.doesNotMatch(code, /\b(document|localStorage|navigator)\b|\b(window\.|alert\()/, `src/core/${file} stays DOM-free`);
+  }
+});
+
+// The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
+test('Feature [#38]: app.js imports every core export it uses', () => {
+  const imported = new Set([...APP_JS.matchAll(/^import \{([^}]*)\} from/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
+  const body = APP_JS.replace(/^import [^;]*;/gm, '').replace(/'(?:[^'\\\n]|\\.)*'|\/\/.*$/gm, '');
+  for (const file of CORE_FILES) {
+    const src = fs.readFileSync(path.join(CORE_DIR, file), 'utf8');
+    for (const [, name] of src.matchAll(/^export (?:async )?(?:const|function) (\w+)/gm)) {
+      if (new RegExp(`(?<![.\\w])${name}\\b`).test(body)) assert.ok(imported.has(name), `app.js imports ${name}`);
+    }
+  }
+});
+
+test('Feature [#38]: both UIs start from the same dial calibration', async () => {
+  const session = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const { PRESET_DRINK_DEFAULTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/protocol.js')).href);
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const state = { machineDialVolumes: {}, presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)) };
+
+  session.loadDialVolumes(state, storage);
+  assert.equal(state.presetTweaks.lungo.coffeeMl, 80, 'nothing saved: app calibration profile');
+  assert.equal(state.machineDialVolumes[5], 230);
+  assert.equal(stored.size, 0, 'the fallback profile is not persisted');
+
+  stored.set('notpresso_machine_dial_v2', '{"2":95,"5":180}');
+  session.loadDialVolumes(state, storage);
+  assert.equal(state.presetTweaks.lungo.coffeeMl, 95);
+  assert.equal(state.machineDialVolumes[5], 180);
 });
 
 // Execute all tests sequentially
