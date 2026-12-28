@@ -34,6 +34,7 @@ jobs:
           name: site
           path: _site
           retention-days: 1
+          include-hidden-files: true # tests read .github/workflows
 
   test:
     needs: build
