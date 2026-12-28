@@ -967,11 +967,18 @@ test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and d
     pathname: '/my-notpresso/next/',
     replace: () => {}
   };
+  const refetched = [];
+  h.ctx.fetch = async (url, opts) => { refetched.push([url, opts.cache]); return {}; };
 
   await h.ctx.forceAppCacheUpdate();
 
   assert.deepEqual(unregistered, ['next']);
   assert.deepEqual(deletedCaches, ['notpresso-next-v0.14.14']);
+  const refetchedUrls = refetched.map(([url]) => url);
+  for (const core of ['./src/core/protocol.js', './src/core/store.js', './src/core/ble.js']) {
+    assert.ok(refetchedUrls.includes(core), `forceAppCacheUpdate refetches ${core}`);
+  }
+  assert.ok(refetched.every(([, cache]) => cache === 'reload'), 'every refetch bypasses the HTTP cache');
 });
 
 test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Classic', () => {
@@ -994,16 +1001,27 @@ test('Feature [#33]: M3 Settings links back to Classic at ../ and M3-only prefs 
   assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
 });
 
-test('Feature [#33]: pages.yml deploys only from a push to main and tests both builds', () => {
+test('Feature [#33]: pages.yml tests the triggering commit, publishes only from main push, scopes deploy concurrency', () => {
   const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
+  const mainPush = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'";
   const [head, deploy] = wf.split(/\n  deploy:\n/);
   assert.ok(deploy, 'deploy job exists');
-  assert.ok(deploy.includes("if: github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  assert.ok(deploy.includes(mainPush), 'deploy runs only on push to main');
+  assert.match(deploy, /concurrency:\n\s+group: pages-deploy\n\s+cancel-in-progress: false/, 'deploy has its own non-cancelling group');
+  assert.equal(/^concurrency:/m.test(head), false, 'no workflow-wide concurrency group that other runs share');
   assert.equal(/upload-pages-artifact|deploy-pages/.test(head), false, 'only the deploy job publishes');
   assert.ok(head.includes('branches: [main, ui-rework]'));
-  assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'Classic JS suite runs at /');
-  assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Classic Python suite runs at /');
+  assert.ok(head.includes('ref: ${{ github.sha }}'), 'build stages the triggering commit');
+  assert.equal(/ref: main\b/.test(wf), false, 'main is never hard-coded as a checkout ref');
+  // Every step that touches the M3 tree at /next/ is gated to push to main.
+  const nextSteps = wf.split(/\n      - /).filter(b => /ref: ui-rework|working-directory: _site\/next|path: _site\/next/.test(b));
+  assert.equal(nextSteps.length, 4, 'M3 checkout, JS, Python and Playwright steps exist');
+  for (const step of nextSteps) assert.ok(step.includes(mainPush), `M3 step is gated to main push: ${step.split('\n')[0]}`);
+  assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'JS suite runs on the commit under test');
+  assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Python suite runs on the commit under test');
+  assert.match(wf, /working-directory: _site\/next\n\s+run: python3 tests\/test_python\.py/, 'M3 Python suite runs at /next/');
   assert.match(wf, /working-directory: _site\/next\n\s+run: node tests\/test_app\.js/, 'M3 JS suite runs at /next/');
+  assert.match(wf, /working-directory: _site\/tests\/e2e\n\s+run: npx playwright test/, 'Playwright runs on the commit under test');
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {

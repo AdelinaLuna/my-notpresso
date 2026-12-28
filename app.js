@@ -3729,7 +3729,7 @@ async function forceAppCacheUpdate() {
       await Promise.all(keys.filter(k => k.startsWith('notpresso-next-')).map(k => caches.delete(k)));
     }
     if (typeof fetch === 'function') {
-      await Promise.all(['./', './index.html', './app.js', './styles.css', './manifest.json'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+      await Promise.all(['./', './index.html', './app.js', './styles.css', './manifest.json', './src/core/protocol.js', './src/core/store.js', './src/core/ble.js'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
     }
   } catch (_) {}
   const basePath = (window.location && window.location.pathname) ? window.location.pathname : './';
