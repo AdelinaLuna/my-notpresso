@@ -69,16 +69,16 @@ flowchart LR
 > [!WARNING]
 > Both `/` (**Notpresso**) and `/next/` (**Notpresso M3**) share the **same browser origin** (`https://<user>.github.io`). Without scoped pruning on **both** branches, triggering a 3-second force refresh or Service Worker update in Classic deletes `/next/`'s offline cache and SW registration.
 
-Two current implementations require scoping fixes before `/next/` launches:
-1. **[`sw.js`](../sw.js#L1-L28):** Currently sets `CACHE_NAME = notpresso-v${SW_VERSION}` and deletes **every** cache key where `key !== CACHE_NAME`.
-2. **[`app.js` (`forceAppCacheUpdate`)](../app.js#L3875-L3888):** Calls `navigator.serviceWorker.getRegistrations()` (unregistering **all** SWs on the origin) and `caches.keys()` (deleting **all** caches on the origin).
+Two implementations had unscoped cache deletion. Both are scoped on `main` as of `v0.14.14` (commit `9b04c8a`):
+1. [`sw.js`](../sw.js): `activate` keeps the `CACHE_NAME` cache and `notpresso-next-*` caches; `fetch` passes `/next/` requests through to the network.
+2. [`app.js`](../app.js) (`forceAppCacheUpdate`): unregisters every service worker except the `/next/` scope, and deletes every cache except `notpresso-next-*`.
 
 **Concrete Isolation Rules (applied to `main` & `ui-rework` in Phase 0):**
 - **Cache Prefix Separation:**
   - `main` (`Classic`): uses `notpresso-v${SW_VERSION}`; `sw.js` `activate` deletes keys where `!key.startsWith('notpresso-next-') && key !== CACHE_NAME` (preserving any `/next/` cache untouched).
   - `ui-rework` (`M3`): uses `notpresso-next-v${SW_VERSION}`; `sw.js` `activate` deletes only keys where `key.startsWith('notpresso-next-') && key !== CACHE_NAME`.
 - **Scoped Force-Update Gesture (`3s` Logo Hold):**
-  - On `main`: filter `getRegistrations()` to registrations matching Classic scope (not ending with `/next/`) and delete only `!key.startsWith('notpresso-next-')` caches (keeping existing [`tests/test_app.js`](../tests/test_app.js#L1028-L1084) assertions green, plus adding a negative test asserting `notpresso-next-v*` survives!).
+  - On `main` (done in `v0.14.14`): `getRegistrations()` skips the `/next/` scope and cache deletion skips `notpresso-next-*`. Negative tests in [`tests/test_app.js`](../tests/test_app.js) assert that `notpresso-next-*` caches and the `/next/` registration survive.
   - On `ui-rework`: filter `getRegistrations()` to `r.scope === new URL('./', window.location.href).href` and delete only `key.startsWith('notpresso-next-')` caches.
 - **Same-Origin Shared State Benefit:** Because `/` and `/next/` share the same origin, Web Bluetooth permissions and `localStorage` (`notpresso_auth_key`, `notpresso_saved_recipes_v3`) remain shared seamlessly — zero re-pairing and full recipe sync between Classic and M3!
   - *Invariant:* Store M3-specific settings (`auto/dark/light` theme; `mono/tinted` icon theme deferred) in a dedicated key (`notpresso_m3_prefs`) and keep any recipe metadata strictly additive so toggling back to Classic never corrupts saved recipes.
@@ -159,16 +159,16 @@ my-notpresso/ (on ui-rework)
 
 | Current UI Area | Current Implementation | Target Material 3 Pattern & UX Improvement |
 | :--- | :--- | :--- |
-| **Top App Bar & Universal Telemetry** | [`.app-header`](../styles.css#L61-L66) + permanent [`.connection-card`](../index.html#L53-L95) (`3` right icons + subtitle + large status box above tabs) | **M3 Small Top App Bar (`64dp`, `48dp` on short screens):**<br>• **Left:** `btnLogoRefresh` (`3s` hold force-update + circular ring) + **`Notpresso` title (dynamically tinted by machine health: neutral / healthy green / orange warning / red error)** + `M3` badge.<br>• **Subtitle (`#envSubtitle`):** Static `"EN 350.G Offline BLE Controller"` when idle; replaced across **all tabs** by concise live status/alert summary when connected or faulted.<br>• **Right:** Compact **`Connect` Pill** + **`Manual`** button + **`Settings` button (short tap = Settings; hold `3s` = opens `BLE Packet Inspector / Logs`)**. Dedicated `btnLogs` icon removed cleanly! |
+| **Top App Bar & Universal Telemetry** | [`.app-header`](../styles.css) + permanent [`.connection-card`](../index.html) (`3` right icons + subtitle + large status box above tabs) | **M3 Small Top App Bar (`64dp`, `48dp` on short screens):**<br>• **Left:** `btnLogoRefresh` (`3s` hold force-update + circular ring) + **`Notpresso` title (dynamically tinted by machine health: neutral / healthy green / orange warning / red error)** + `M3` badge.<br>• **Subtitle (`#envSubtitle`):** Static `"EN 350.G Offline BLE Controller"` when idle; replaced across **all tabs** by concise live status/alert summary when connected or faulted.<br>• **Right:** Compact **`Connect` Pill** + **`Manual`** button + **`Settings` button (short tap = Settings; hold `3s` = opens `BLE Packet Inspector / Logs`)**. Dedicated `btnLogs` icon removed cleanly! |
 | **Technical Connection Details & Alerts** | `#telemetryRow` + `#ledTelematicsBanner` sitting permanently above navigation | Moved into **`Machine` Card #1** once connected so `Brew` starts cleanly at the top fold with zero wasted space (while urgent warnings/faults surface globally in the Top App Bar title + subtitle). Routine actions trigger a floating **Snackbar** above `NavigationBar`. |
-| **Primary Navigation (`4` Destinations)** | `5` cramped horizontal text tabs ([`.nav-tabs`](../index.html#L98-L104)) including `"Library & Favorites"` | **Adaptive `NavigationBar` (`< 600px`) ↔ Left `NavigationRail` (`>= 600px`)** with **`4` balanced items**: **`Brew`**, **`Craft`**, **`Saved`**, **`Machine`**. |
+| **Primary Navigation (`4` Destinations)** | `5` cramped horizontal text tabs ([`.nav-tabs`](../index.html)) including `"Library & Favorites"` | **Adaptive `NavigationBar` (`< 600px`) ↔ Left `NavigationRail` (`>= 600px`)** with **`4` balanced items**: **`Brew`**, **`Craft`**, **`Saved`**, **`Machine`**. |
 | **`Brew` View** | `6` Presets → Favorites → Scheduled Timer | **`6` Expandable Presets** at top (fast ad-hoc tweaking) → **`My Favorites & Suggestions`** below. Scheduled Timer moved cleanly to **`Machine`**. |
 | **`Craft` View** *(Custom + Bloom + Clean)* | Separate `#tab-custom` and `#tab-bloom` (mixing Bloom brewing with Cleaning maintenance) | Scrollable 3-card stack separating coffee craft from machine cleaning:<br>1. **Craft Custom Recipe** (2-stage volumetric builder + stage swap + split temps)<br>2. **Pre-Infusion Bloom** (`Espresso Bloom` / `Lungo Bloom` templates + soak lab)<br>3. **Cleaning Capsules** (dedicated maintenance soak card below Bloom). |
-| **`Machine` View** | Diagnostics first, Dial second, Auto-Off/Hardness third, Descale fourth ([`Structural Contract`](../tests/test_app.js#L1009-L1016)) | Ordered top-to-bottom:<br>1. **Live Technical Telemetry Card** (Status chips + detailed LED/fault breakdown)<br>2. **Hardware Scheduled Brew Timer** (`3a32` read/set/cancel)<br>3. **Machine Diagnostics, Stock & Auto-Off / Hardness**<br>4. **Physical Rotary Dial Cup Sizes** (`Factory Defaults` vs `My App Calibration`)<br>5. **Interactive Descaling Guide & Simulator** (plus quick access to `Logs` if user prefers tapping). |
-| **Temperature Controls** | 4 parallel CSS variants ([`.temp-btn` & `.temp-toggle-group.compact`](../styles.css#L343-L414)) | **Unified M3 Single-Select Segmented Button** (`Warm 80°` \| `Hot 85°` \| `Max 90°`) with active checkmark across all views. |
+| **`Machine` View** | Diagnostics first, Dial second, Auto-Off/Hardness third, Descale fourth ([`Structural Contract`](../tests/test_app.js)) | Ordered top-to-bottom:<br>1. **Live Technical Telemetry Card** (Status chips + detailed LED/fault breakdown)<br>2. **Hardware Scheduled Brew Timer** (`3a32` read/set/cancel)<br>3. **Machine Diagnostics, Stock & Auto-Off / Hardness**<br>4. **Physical Rotary Dial Cup Sizes** (`Factory Defaults` vs `My App Calibration`)<br>5. **Interactive Descaling Guide & Simulator** (plus quick access to `Logs` if user prefers tapping). |
+| **Temperature Controls** | 4 parallel CSS variants ([`.temp-btn` & `.temp-toggle-group.compact`](../styles.css)) | **Unified M3 Single-Select Segmented Button** (`Warm 80°` \| `Hot 85°` \| `Max 90°`) with active checkmark across all views. |
 | **Settings, Theme & Logs** | Centered boxes (`max-width: 440px` / `520px`) | **Adaptive Modal Bottom Sheet** (`28px` top radius, drag handle) on phones → **Side/Centered Sheet** on `>= 600px`. **Settings → Appearance** hosts **`Theme: Auto / Dark / Light`** plus **`Switch to Classic UI`**. Icon style deferred. Logs Sheet triggers via **`Settings` 3s hold** (with subtle hint inside Settings too). |
-| **User Manual Modal** | `#manualModal` boxed at `56vh` ([L1710](../styles.css#L1710), [L1750](../styles.css#L1750)) | **M3 Full-Screen Dialog** on compact/short screens → spacious Dialog on tablet/desktop. |
-| **Factory Reset Safety** | Single-tap `#btnBleFactoryReset` (`⚠️`) inside `#settingsModal` ([L897](../index.html#L897)) | **M3 Destructive Confirmation Dialog** (`error-container` `Cancel` / `Reset Machine`) before firing `03 07 00`. |
+| **User Manual Modal** | `#manualModal` boxed at `56vh` ([`styles.css`](../styles.css)) | **M3 Full-Screen Dialog** on compact/short screens → spacious Dialog on tablet/desktop. |
+| **Factory Reset Safety** | Single-tap `#btnBleFactoryReset` (`⚠️`) inside `#settingsModal` ([`index.html`](../index.html)) | **M3 Destructive Confirmation Dialog** (`error-container` `Cancel` / `Reset Machine`) before firing `03 07 00`. |
 
 ---
 
@@ -200,10 +200,10 @@ Icons come from **`@m3e/web`** (ADR 0002), not a hand-built SVG sprite. Every em
 ### 5.1 Current CSS Responsive Bottlenecks
 
 - No `@media` queries across [`styles.css`](../styles.css); `.app-container` caps at `max-width: 480px`.
-- [`.drink-grid`](../styles.css#L417-L421) stays single-column on wide displays.
-- [`.recipe-info-col`](../styles.css#L739) and [`.home-fav-info`](../styles.css#L852) hardcode `min-width: 150px`, cramping narrow rows.
-- [`.vis-front-row`](../styles.css#L1562) fixes `1fr 1fr 1fr 64px` (4 cramped columns in the Descale simulator).
-- [`.manual-reader-pane`](../styles.css#L1710) and [`.manual-pdf-frame`](../styles.css#L1750) hardcode `56vh`.
+- [`.drink-grid`](../styles.css) stays single-column on wide displays.
+- [`.recipe-info-col`](../styles.css) and [`.home-fav-info`](../styles.css) hardcode `min-width: 150px`, cramping narrow rows.
+- [`.vis-front-row`](../styles.css) fixes `1fr 1fr 1fr 64px` (4 cramped columns in the Descale simulator).
+- [`.manual-reader-pane`](../styles.css) and [`.manual-pdf-frame`](../styles.css) hardcode `56vh`.
 
 ### 5.2 Target Viewport Matrix & Breakpoints
 
@@ -223,7 +223,7 @@ Icons come from **`@m3e/web`** (ADR 0002), not a hand-built SVG sprite. Every em
 
 [`tests/test_app.js`](../tests/test_app.js) protects machine command encoding and safety invariants:
 - **Suite 1 (BLE Codecs & Builders) & Suite 2 (Bug-Fix Regressions):** Preserve every binary packet, bitfield, and pairing assertion unchanged by running `src/core/protocol.js` + `src/core/store.js` directly inside Node tests.
-- **Suite 3 & `Structural Contract` ([L1009](../tests/test_app.js#L1009)):** Keep Classic tests untouched on `main` (adding only a positive prefix-isolation test for `notpresso-next-*` during Phase 0). On `ui-rework`, evolve `Structural Contract` for M3 invariants:
+- **Suite 3 & `Structural Contract` ([`tests/test_app.js`](../tests/test_app.js)):** Keep Classic tests untouched on `main` (adding only a positive prefix-isolation test for `notpresso-next-*` during Phase 0). On `ui-rework`, evolve `Structural Contract` for M3 invariants:
   - `4` Bottom Navigation destinations (`Brew`, `Craft`, `Saved`, `Machine`), `Brew` preset-first order, `Craft` stacked order (`Custom -> Bloom -> Cleaning`), `Machine` order (`Telemetry -> Scheduled Timer -> Diagnostics -> Dial -> Descale`).
   - Both `LOGO_HOLD_REFRESH_SEC` gestures intact (`btnLogoRefresh` -> cache purge; `btnSettings` hold -> open Logs Sheet).
   - Top App Bar dynamic title color classes (`connected` / `warning` / `error`) and subtitle override across active tabs.
