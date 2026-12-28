@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Notpresso M3 component test</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    m3e-theme { display: block; min-height: 100dvh; background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); }
+    main { display: flex; flex-direction: column; gap: 20px; padding: 16px; }
+    section { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    h1, h2 { margin: 0; font-weight: 500; }
+    h1 { font-size: 1.25rem; }
+    h2 { font-size: 1rem; }
+    m3e-slider { width: 100%; }
+  </style>
+</head>
+<body>
+  <m3e-theme id="theme" color="#C88D4B" scheme="auto">
+    <main>
+      <h1>Notpresso M3 component test</h1>
+
+      <section>
+        <h2>Theme</h2>
+        <m3e-button-group aria-label="Colour scheme">
+          <m3e-button toggle selected data-scheme="auto">Auto</m3e-button>
+          <m3e-button toggle data-scheme="light">Light</m3e-button>
+          <m3e-button toggle data-scheme="dark">Dark</m3e-button>
+        </m3e-button-group>
+      </section>
+
+      <section>
+        <h2>Dialog and sheet</h2>
+        <m3e-button variant="filled"><m3e-dialog-trigger for="dlg">Open dialog</m3e-dialog-trigger></m3e-button>
+        <m3e-dialog id="dlg" dismissible>
+          <span slot="header">Test dialog</span>
+          <p>Escape or Close dismisses this dialog.</p>
+          <div slot="actions" end>
+            <m3e-button><m3e-dialog-action return-value="ok">Close</m3e-dialog-action></m3e-button>
+          </div>
+        </m3e-dialog>
+
+        <m3e-button variant="tonal"><m3e-bottom-sheet-trigger for="sheet">Open sheet</m3e-bottom-sheet-trigger></m3e-button>
+        <m3e-bottom-sheet id="sheet">
+          <m3e-action-list>
+            <m3e-list-action>
+              <m3e-bottom-sheet-action>Brew now</m3e-bottom-sheet-action>
+              <span slot="supporting-text">Start the preset</span>
+            </m3e-list-action>
+            <m3e-list-action>
+              <m3e-bottom-sheet-action>Clean</m3e-bottom-sheet-action>
+              <span slot="supporting-text">Start a cleaning cycle</span>
+            </m3e-list-action>
+          </m3e-action-list>
+        </m3e-bottom-sheet>
+      </section>
+
+      <section>
+        <h2>Slider</h2>
+        <m3e-slider labelled min="0" max="100">
+          <m3e-slider-thumb value="40" aria-label="Volume in millilitres"></m3e-slider-thumb>
+        </m3e-slider>
+      </section>
+
+      <section>
+        <h2>Button group</h2>
+        <m3e-button-group aria-label="Brew size">
+          <m3e-button variant="outlined">Small</m3e-button>
+          <m3e-button variant="outlined">Medium</m3e-button>
+          <m3e-button variant="outlined">Large</m3e-button>
+        </m3e-button-group>
+      </section>
+
+      <section>
+        <h2>Navigation bar</h2>
+        <m3e-nav-bar aria-label="Primary">
+          <m3e-nav-item selected>Brew</m3e-nav-item>
+          <m3e-nav-item>Craft</m3e-nav-item>
+          <m3e-nav-item>Saved</m3e-nav-item>
+          <m3e-nav-item>Machine</m3e-nav-item>
+        </m3e-nav-bar>
+      </section>
+    </main>
+  </m3e-theme>
+
+  <script type="module" src="./vendor/m3e/all.min.js"></script>
+  <script>
+    const theme = document.getElementById('theme');
+    document.querySelectorAll('[data-scheme]').forEach((button) => {
+      button.addEventListener('click', () => theme.setAttribute('scheme', button.dataset.scheme));
+    });
+  </script>
+</body>
+</html>

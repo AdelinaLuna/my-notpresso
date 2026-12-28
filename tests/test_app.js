@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -2029,6 +2030,52 @@ test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide 
   assert.match(card, /The machine remains blocked for 10 minutes after emptying!/);
   assert.match(card, /Hold the <strong>Brew<\/strong> button for 6 seconds/);
   assert.match(card, /typo in the manual/);
+});
+
+// Feature [#34]: vendored @m3e/web. Pin = npm 2.17.0 all.min.js (sha384 SRI, MIT).
+const M3E_SRI = 'sha384-RWtU8vNCeTyhJgxjgEocyPuFX6J2UCC2d+SmOzR5+VOpN8JCJzVoVi0FdI5aNHws';
+
+test('Feature [#34]: vendored @m3e/web all.min.js matches the pinned 2.17.0 SRI hash and ships its MIT license', () => {
+  const bundle = fs.readFileSync(path.join(ROOT_DIR, 'vendor/m3e/all.min.js'));
+  assert.equal('sha384-' + crypto.createHash('sha384').update(bundle).digest('base64'), M3E_SRI);
+  assert.match(fs.readFileSync(path.join(ROOT_DIR, 'vendor/m3e/LICENSE'), 'utf8'), /MIT License/);
+});
+
+test('Feature [#34]: test page loads only same-origin resources (no CDN, no remote URL)', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'm3e-test.html'), 'utf8');
+  const remote = /(?:src|href|action|poster|srcset)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?(?:https?:)?\/\/|@import\s+["']?(?:https?:)?\/\/|https?:\/\/\S*/i;
+  assert.doesNotMatch(html, remote);
+  assert.match(html, /<script type="module" src="\.\/vendor\/m3e\/all\.min\.js"><\/script>/);
+});
+
+test('Feature [#34]: sw.js precaches the vendored bundle and the test page', async () => {
+  const added = [];
+  const swListeners = {};
+  const swCtx = {
+    self: {
+      location: { search: '?v=0.14.14' },
+      addEventListener: (ev, fn) => { swListeners[ev] = fn; },
+      skipWaiting: () => {},
+      clients: { claim: () => {} }
+    },
+    caches: {
+      open: async () => ({ addAll: async (reqs) => { added.push(...reqs.map(r => r.url)); } }),
+      keys: async () => [],
+      delete: async () => true,
+      match: async () => undefined
+    },
+    Request: class { constructor(url) { this.url = url; } },
+    fetch: async () => { throw new Error('offline'); },
+    Response: { error: () => ({ ok: false }) },
+    URL
+  };
+  vm.createContext(swCtx);
+  vm.runInContext(SW_JS, swCtx);
+  let installed = null;
+  swListeners.install({ waitUntil: p => { installed = p; } });
+  await installed;
+  assert.ok(added.includes('./vendor/m3e/all.min.js'), 'precache lists the vendored bundle');
+  assert.ok(added.includes('./m3e-test.html'), 'precache lists the test page');
 });
 
 // Execute all tests sequentially

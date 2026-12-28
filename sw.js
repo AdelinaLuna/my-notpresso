@@ -9,7 +9,9 @@ const ASSETS = [
   './manifest.json',
   './icon.svg',
   './icon-m3.svg',
-  './documentation/NespressoExpertEN350G.pdf'
+  './documentation/NespressoExpertEN350G.pdf',
+  './m3e-test.html',
+  './vendor/m3e/all.min.js'
 ];
 
 self.addEventListener('install', (event) => {
