@@ -171,6 +171,24 @@ test('the cycle sliders and temperature are what gets saved', async ({ page }) =
   expect((await saved(page))[0]).toMatchObject({ phase1Ml: 41, waitSec: 65, phase2Ml: 129, temp: 1 });
 });
 
+test('scheduling "Current custom recipe" sends the recipe set in the builder', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await ui.goTab('custom');
+  await ui.quickVolume('coffee', 25);
+  await ui.stepCustom('coffee', 'more'); // 26 ml: no chip or default has it
+  await ui.quickVolume('water', 200);
+  await ui.swapCustomStages();
+  await ui.goTab('brew');
+  await machine.clearWrites();
+
+  await ui.scheduleBrew('7', '900');
+  await expect.poll(() => machine.writes()).toEqual([
+    cmd('01 10 08 00 00 02 00 c8 01 00 1a'), // 200 ml water, then 26 ml coffee
+    cmd('03 05 07 04 00 00 03 84 00 07'),
+  ]);
+});
+
 test('the builder refuses an empty cup and a disconnected machine', async ({ page }) => {
   const { ui, machine } = await openApp(page);
   await ui.goTab('custom');
