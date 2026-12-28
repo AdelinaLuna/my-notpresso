@@ -2330,6 +2330,7 @@ test('Feature [#41]: rename, delete and restore keep the saved-data shape', asyn
 
 // Brew workflow tests live in their own file, so parallel view work does not collide here.
 (await import('./test_brew.js')).default(test, createAppHarness);
+(await import('./test_machine.js')).default(test, createAppHarness);
 
 // Execute all tests sequentially
 let passed = 0;
