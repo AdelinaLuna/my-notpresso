@@ -68,6 +68,7 @@ export const state = {
   lastErrorRecord: null,
   machineDialVolumes: { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 },
   lastCupTargetIdx: null,
+  initialReads: 0,
   lastTelematicsTitle: null,
   emptyingLockoutUntil: 0,
   serialNumber: '--',

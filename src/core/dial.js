@@ -59,6 +59,11 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
   const targetBytes = (slotIdx) => new Uint8Array([(slotIdx >> 8) & 0xFF, slotIdx & 0xFF]);
   const writeMode = (uuid) => (state.characteristics.get(uuid)?.writeValueWithResponse ? 'withResponse' : 'writeValue');
 
+  // Selecting a slot now would have the walk and this operation read and program each other's slot.
+  function refuseDuringInitialReads() {
+    if (state.initialReads) throw new Error('Still reading the machine after connecting. Try again in a moment.');
+  }
+
   async function logTarget(label) {
     if (!state.characteristics.get(BLE_UUIDS.CHAR_CUP_TARGET)?.properties?.read) return;
     try {
@@ -69,8 +74,9 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
     }
   }
 
-  /** Selects the slot and hands its size to onValue. Does nothing while another operation runs. */
+  /** Selects the slot and hands its size to onValue. Does nothing while another operation runs; throws during the initial reads. */
   async function readSlot(targetIdx) {
+    refuseDuringInitialReads();
     if (busy) return;
     busy = true;
     state.lastCupTargetIdx = targetIdx;
@@ -95,6 +101,7 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
 
   /** Programs the slot and reads it back twice. Returns { finalVol, message }, or null while another operation runs. */
   async function writeSlot(targetIdx, volMl) {
+    refuseDuringInitialReads();
     if (busy) return null;
     busy = true;
     writing = true;

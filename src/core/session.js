@@ -170,7 +170,18 @@ export function createSession(deps) {
     }
   }
 
+  // state.initialReads counts readouts under way: the dial walk at their end moves the machine's
+  // selected slot, so dial.js refuses its own reads and saves until then.
   async function readInitialTelemetry() {
+    state.initialReads = (state.initialReads || 0) + 1;
+    try {
+      await readAll();
+    } finally {
+      state.initialReads -= 1;
+    }
+  }
+
+  async function readAll() {
     for (const uuid of [
       BLE_UUIDS.CHAR_MACHINE_STATUS,
       BLE_UUIDS.CHAR_SLIDER,

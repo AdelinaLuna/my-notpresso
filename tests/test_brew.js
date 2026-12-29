@@ -468,6 +468,34 @@ export default function register(test, createAppHarness) {
     assert.equal(r.el.badgeScheduleStatus.textContent, 'Idle');
   });
 
+  test('Fix: Save to dial or a slot read during the connect dial walk is refused', async () => {
+    const r = rig();
+    const { ctx } = r.h;
+    const uuids = r.h.eval('BLE_UUIDS');
+    r.state.characteristics.set(uuids.CHAR_CUP_TARGET, { properties: {} });
+    r.state.characteristics.set(uuids.CHAR_CUP_VOLUME, { properties: {} });
+    ctx.readBleCharacteristic = async () => new Uint8Array([0x00, 40, 0xFF, 0xFF]);
+    r.el.selectCupTarget.value = '1';
+    r.el.inputCupVolume.value = '50';
+
+    const release = hold(r, 120); // the walk waits between reads
+    const walk = ctx.readInitialTelemetry();
+    await r.settle();
+    r.trace.length = 0;
+    for (const act of [ctx.writeDialCupSize, ctx.readDialCupSize]) {
+      r.el.toast.textContent = '';
+      await act();
+      assert.match(r.toast(), /^Error: Still reading the machine/);
+    }
+    assert.deepEqual(r.writes(), []);
+
+    await release();
+    await walk;
+    r.trace.length = 0;
+    await ctx.readDialCupSize();
+    assert.equal(r.writes()[0], '0001', 'allowed once the walk is over');
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');
