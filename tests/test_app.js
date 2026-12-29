@@ -2582,6 +2582,20 @@ test('Live bugs: a collapsed Americano card describes the dial program its quick
   assert.equal(head()[0], '💧☕');
 });
 
+test('Live bugs: a save with no readback is reported as unconfirmed', async () => {
+  const rig = dialRig();
+  rig.h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  const write = rig.h.ctx.writeBleCharacteristic;
+  rig.h.ctx.writeBleCharacteristic = async (uuid, b) => {
+    await write(uuid, b);
+    if (uuid === rig.uuids.CHAR_CUP_VOLUME) rig.h.ctx.onDisconnected();
+  };
+  rig.pick(4, 140);
+  await rig.h.ctx.writeDialCupSize();
+  assert.match(rig.el.toast.textContent, /could not confirm/i);
+  assert.doesNotMatch(rig.el.toast.textContent, /Saved/);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
