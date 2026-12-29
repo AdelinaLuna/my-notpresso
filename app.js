@@ -1866,6 +1866,8 @@ async function readScheduledBrew() {
 async function emergencyStop() {
   const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
   state.activeWorkflow = null;
+  const hadPendingStage2 = !!state.pendingStage2Split;
+  state.pendingStage2Split = null;
   clearInterval(state.soakInterval);
   el.soakControlBox.classList.add('hidden');
 
@@ -1881,6 +1883,7 @@ async function emergencyStop() {
     showToast('Action cancelled.');
   } catch (err) {
     log(`Cancel error: ${err.message}`, 'err');
+    if (hadPendingStage2) finishBrewTracking({ immediate: true }); // nothing left for the modal to wait on
   }
 }
 
