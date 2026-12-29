@@ -2545,6 +2545,15 @@ test('Live bugs: with both kinds loaded, neither tab changes the other record', 
   }
 });
 
+test('Live bugs: Cancel timer while disconnected says to connect and writes nothing', async () => {
+  const rig = brewRig();
+  rig.state.isConnected = false;
+  await rig.el.btnCancelSchedule.dispatchEvent('click');
+  await rig.flush();
+  assert.equal(rig.el.toast.textContent, 'Please connect to the machine first!');
+  assert.deepEqual(rig.txs, []);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;

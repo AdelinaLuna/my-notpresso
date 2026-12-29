@@ -4102,7 +4102,10 @@ function initListeners() {
 
   el.btnScheduleBrew.addEventListener('click', scheduleHardwareBrew);
   el.btnReadSchedule.addEventListener('click', readScheduledBrew);
-  el.btnCancelSchedule.addEventListener('click', emergencyStop);
+  el.btnCancelSchedule.addEventListener('click', () => {
+    if (!state.isConnected) return showToast('Please connect to the machine first!');
+    return emergencyStop();
+  });
 
   // Tab 2: Custom Recipe & Two-Phase Stage Builder
   if (el.btnSwapCustomStages) {
