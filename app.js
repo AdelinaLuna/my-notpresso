@@ -3060,7 +3060,7 @@ function updateCurrentCustomRecipe() {
     saveCurrentCustomRecipe();
     return;
   }
-  const idx = state.savedRecipes.findIndex(r => r.id === state.editingRecipeId);
+  const idx = state.savedRecipes.findIndex(r => r.id === state.editingRecipeId && r.kind !== 'bloom');
   if (idx === -1) {
     saveCurrentCustomRecipe();
     return;

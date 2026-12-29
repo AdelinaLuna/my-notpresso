@@ -2513,6 +2513,38 @@ for (const [kind, update, input] of [
   });
 }
 
+function loadedPair() {
+  const h = createAppHarness();
+  const list = h.getState().savedRecipes;
+  const custom = list.findIndex(r => r.kind === 'custom');
+  const bloom = list.findIndex(r => r.kind === 'bloom');
+  return { h, custom, bloom, before: JSON.parse(JSON.stringify(list)) };
+}
+
+test('Live bugs: Custom update after loading a bloom favorite leaves the bloom record alone', () => {
+  const { h, bloom, before } = loadedPair();
+  h.ctx.editRecipeInCustomTab(bloom);
+  h.ctx.updateCurrentCustomRecipe();
+  const after = storedRecipes(h);
+  assert.deepEqual(after.find(r => r.id === before[bloom].id), before[bloom]);
+  assert.equal(after.length, before.length + 1);
+});
+
+test('Live bugs: with both kinds loaded, neither tab changes the other record', () => {
+  for (const [first, then, update] of [
+    ['custom', 'bloom', 'updateCurrentCustomRecipe'],
+    ['bloom', 'custom', 'saveCurrentBloomRecipe']
+  ]) {
+    const pair = loadedPair();
+    const { h, before } = pair;
+    h.ctx.editRecipeInCustomTab(pair[first]);
+    h.ctx.editRecipeInCustomTab(pair[then]);
+    h.ctx[update]();
+    const after = storedRecipes(h);
+    assert.deepEqual(after.find(r => r.id === before[pair[then]].id), before[pair[then]]);
+  }
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
