@@ -23,11 +23,11 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/index.html`,
     reuseExistingServer: false, // another checkout's server would test the wrong files
   },
-  // Every scenario runs against both UIs. Shell and component-page specs have no Classic counterpart.
+  // Every scenario runs against both UIs. Shell specs have no Classic counterpart.
   projects: ['classic', 'next'].flatMap((ui) => Object.entries(VIEWPORTS).map(([name, use]) => ({
     name: `${ui}-${name}`,
     use,
     metadata: { ui },
-    testIgnore: ui === 'classic' ? ['**/shell.spec.js', '**/m3e-test-page.spec.js'] : [],
+    testIgnore: ui === 'classic' ? ['**/shell.spec.js'] : [],
   }))),
 });

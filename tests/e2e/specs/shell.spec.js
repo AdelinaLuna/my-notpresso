@@ -104,6 +104,32 @@ test('an unreadable saved theme falls back to dark', async ({ page }) => {
   await expect(theme(page)).toHaveAttribute('scheme', 'dark');
 });
 
+test('theme falls back to dark when the system scheme or the saved choice is unreadable', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.addInitScript(() => {
+    localStorage.setItem('notpresso_m3_prefs', '{"scheme":"bogus"}');
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (q.includes('prefers-color-scheme') ? real('not all') : real(q));
+  });
+  await openApp(page);
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
+  await page.locator('#btnSettings').click();
+  await page.locator('m3e-button[data-scheme="auto"]').click();
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark'); // Auto, with no readable system scheme
+});
+
+test('the page and an open sheet are no wider than the viewport at 412px and 360px', async ({ page }) => {
+  await openApp(page);
+  await page.locator('#btnSettings').click();
+  await isOpen(settingsSheet(page), true);
+  for (const width of [412, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await overflow(page), `page at ${width}px`).toBeLessThanOrEqual(0);
+    const right = () => settingsSheet(page).evaluate((sheet) => sheet.getBoundingClientRect().right);
+    await expect.poll(right, `sheet at ${width}px`).toBeLessThanOrEqual(width);
+  }
+});
+
 test('Android Back closes the settings sheet without leaving the app', async ({ page }) => {
   await openApp(page);
   await page.locator('#btnSettings').click();

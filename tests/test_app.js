@@ -2104,14 +2104,7 @@ test('Feature [#34]: vendored @m3e/web all.min.js matches the pinned 2.17.0 SRI 
   assert.match(fs.readFileSync(path.join(ROOT_DIR, 'vendor/m3e/LICENSE'), 'utf8'), /MIT License/);
 });
 
-test('Feature [#34]: test page loads only same-origin resources (no CDN, no remote URL)', () => {
-  const html = fs.readFileSync(path.join(ROOT_DIR, 'm3e-test.html'), 'utf8');
-  const remote = /(?:src|href|action|poster|srcset)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?(?:https?:)?\/\/|@import\s+["']?(?:https?:)?\/\/|https?:\/\/\S*/i;
-  assert.doesNotMatch(html, remote);
-  assert.match(html, /<script type="module" src="\.\/vendor\/m3e\/all\.min\.js"><\/script>/);
-});
-
-test('Feature [#34]: sw.js precaches the vendored bundle and the test page', async () => {
+test('Feature [#34]: sw.js precaches the vendored bundle', async () => {
   const added = [];
   const swListeners = {};
   const swCtx = {
@@ -2138,7 +2131,6 @@ test('Feature [#34]: sw.js precaches the vendored bundle and the test page', asy
   swListeners.install({ waitUntil: p => { installed = p; } });
   await installed;
   assert.ok(added.includes('./vendor/m3e/all.min.js'), 'precache lists the vendored bundle');
-  assert.ok(added.includes('./m3e-test.html'), 'precache lists the test page');
 });
 
 // =========================================================================
