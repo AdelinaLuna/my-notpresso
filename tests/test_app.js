@@ -2261,6 +2261,85 @@ test('Stop safety: superseding a rinse resets its UI', async () => {
   assert.equal(rig.el.badgeRinseStatus.textContent, 'Idle (5 Shots)');
 });
 
+// A fake machine dial: 06aa3a14 selects a slot, 06aa3a24 reads or writes the selected one.
+function dialRig() {
+  const h = createAppHarness();
+  h.ctx.setTimeout = (fn) => setTimeout(fn, 0); // real yields, so two dial flows can interleave
+  const state = h.getState();
+  const uuids = h.eval('BLE_UUIDS');
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_CUP_TARGET, {});
+  state.characteristics.set(uuids.CHAR_CUP_VOLUME, {});
+  const rig = { h, state, uuids, el: h.getEl(), slots: [25, 40, 110, 25, 125, 250], selected: 0, txs: [] };
+  h.ctx.writeBleCharacteristic = async (uuid, b) => {
+    rig.txs.push(h.ctx.bytesToHexNoSpaces(b));
+    if (uuid === uuids.CHAR_CUP_TARGET) rig.selected = b[1];
+    else rig.slots[rig.selected] = (b[0] << 8) | b[1];
+  };
+  h.ctx.readBleCharacteristic = async (uuid) => {
+    if (uuid !== uuids.CHAR_CUP_VOLUME) throw new Error('not faked');
+    const v = rig.slots[rig.selected];
+    return new Uint8Array([v >> 8, v & 0xFF]);
+  };
+  rig.pick = (idx, ml) => {
+    rig.el.selectCupTarget.value = String(idx);
+    rig.el.inputCupVolume.value = String(ml);
+  };
+  return rig;
+}
+const LOOP_TXS = ['0000', '0001', '0002', '0003', '0004', '0005'];
+
+for (const action of ['writeDialCupSize', 'readDialCupSize']) {
+  test(`Dial safety: ${action} while dial sizes load sends nothing and says so`, async () => {
+    const rig = dialRig();
+    const loop = rig.h.ctx.readInitialTelemetry();
+    while (rig.txs.length === 0) await new Promise(r => setTimeout(r, 0));
+    rig.pick(4, 140);
+    await rig.h.ctx[action]();
+    assert.match(rig.el.toast.textContent, /still loading/);
+    await loop;
+    assert.deepEqual(rig.txs, LOOP_TXS);
+    assert.deepEqual(rig.slots, [25, 40, 110, 25, 125, 250]);
+  });
+}
+
+test('Dial safety: loading waits for a running save, which lands in its own slot', async () => {
+  const rig = dialRig();
+  rig.pick(4, 140);
+  const save = rig.h.ctx.writeDialCupSize();
+  const loop = rig.h.ctx.readInitialTelemetry();
+  await save;
+  await loop;
+  assert.deepEqual(rig.slots, [25, 40, 110, 25, 140, 250]);
+  assert.deepEqual(rig.txs, ['0004', '008CFFFF', '0004', ...LOOP_TXS]);
+});
+
+for (const [name, breakIt] of Object.entries({
+  'a loop error': rig => { rig.h.ctx.applyMachineCupTargetVolume = () => { throw new Error('boom'); }; },
+  'an error outside the per-slot handling': rig => { rig.h.ctx.log = (m) => { if (m.includes('Select Dial') || m.includes('Initial dial')) throw new Error('boom'); }; },
+  'disconnect': rig => {
+    const write = rig.h.ctx.writeBleCharacteristic;
+    rig.h.ctx.writeBleCharacteristic = async (u, b) => {
+      if (b[1] === 2) rig.h.ctx.onDisconnected();
+      if (!rig.state.characteristics.size) throw new Error('not available');
+      return write(u, b);
+    };
+  }
+})) {
+  test(`Dial safety: the lock is free after ${name}`, async () => {
+    const rig = dialRig();
+    const { log: realLog, applyMachineCupTargetVolume: realApply, writeBleCharacteristic: realWrite } = rig.h.ctx;
+    breakIt(rig);
+    await rig.h.ctx.readInitialTelemetry().catch(() => {});
+    Object.assign(rig.h.ctx, { log: realLog, applyMachineCupTargetVolume: realApply, writeBleCharacteristic: realWrite });
+    rig.state.isConnected = true;
+    rig.txs.length = 0;
+    rig.pick(4, 140);
+    await rig.h.ctx.writeDialCupSize();
+    assert.equal(rig.slots[4], 140);
+  });
+}
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
