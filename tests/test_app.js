@@ -598,7 +598,7 @@ test('Regression [#4 / d3d62dd]: syncCustomRecipeUI works and bloom edits update
   const countBefore = state.savedRecipes.length;
   const bloomId = state.savedRecipes[bloomIdx].id;
   h.ctx.editRecipeInCustomTab(bloomIdx);
-  assert.equal(state.editingRecipeId, bloomId);
+  assert.equal(state.editingBloomId, bloomId);
   el.inputBloomRecipeName.value = 'Updated Clean Macro';
   h.ctx.saveCurrentBloomRecipe();
   assert.equal(state.savedRecipes.length, countBefore);
@@ -2178,6 +2178,23 @@ test('Stop safety: a start in the 250 ms gap of another sends nothing', async ()
   assert.match(rig.el.brewModalTitle.textContent, /Brewing Custom/);
 });
 
+for (const gap of [350, 250]) {
+  test(`Stop safety: a user start in the automatic stage 2 ${gap} ms gap sends no stage 2 brew`, async () => {
+    const rig = brewRig();
+    await startSplit(rig);
+    await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+    const stage2 = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+    if (gap === 250) await rig.fire(350);
+    await rig.flush();
+    await rig.h.ctx.brewPreset('Espresso', 1, 0);
+    await rig.fire(gap);
+    await rig.drain(); // before the await, so a missing guard fails instead of hanging
+    await stage2;
+    const sentStage2 = gap === 250 ? [SPLIT_HEX[2]] : [];
+    assert.deepEqual(rig.txs, [...SPLIT_HEX.slice(0, 2), ...sentStage2, '03050704000000000001']);
+  });
+}
+
 const NEW_STARTS = {
   espresso: c => c.brewPreset('Espresso', 1, 0),
   custom: c => c.brewCustomRecipe(40, 0, { temp: 2 }),
@@ -2530,20 +2547,37 @@ test('Live bugs: Custom update after loading a bloom favorite leaves the bloom r
   assert.equal(after.length, before.length + 1);
 });
 
-test('Live bugs: with both kinds loaded, neither tab changes the other record', () => {
-  for (const [first, then, update] of [
-    ['custom', 'bloom', 'updateCurrentCustomRecipe'],
-    ['bloom', 'custom', 'saveCurrentBloomRecipe']
-  ]) {
+for (const [kind, other, update] of [
+  ['custom', 'bloom', 'updateCurrentCustomRecipe'],
+  ['bloom', 'custom', 'saveCurrentBloomRecipe']
+]) {
+  test(`Live bugs: after loading a ${other} recipe, the ${kind} update still changes its own, keeping a rename`, () => {
     const pair = loadedPair();
     const { h, before } = pair;
-    h.ctx.editRecipeInCustomTab(pair[first]);
-    h.ctx.editRecipeInCustomTab(pair[then]);
+    h.ctx.editRecipeInCustomTab(pair[kind]);
+    h.ctx.editRecipeInCustomTab(pair[other]);
+    renameRecipe(h, pair[kind], 'Renamed');
     h.ctx[update]();
     const after = storedRecipes(h);
-    assert.deepEqual(after.find(r => r.id === before[pair[then]].id), before[pair[then]]);
-  }
-});
+    assert.equal(after.length, before.length);
+    assert.equal(after[pair[kind]].name, 'Renamed');
+    assert.deepEqual(after[pair[other]], before[pair[other]]);
+  });
+
+  test(`Live bugs: deleting the loaded ${kind} recipe forgets it`, async () => {
+    const pair = loadedPair();
+    const { h, before } = pair;
+    h.ctx.editRecipeInCustomTab(pair[kind]);
+    const del = h.doc.createElement('button');
+    del.className = 'btn-del-saved';
+    del.dataset.idx = String(pair[kind]);
+    await h.getEl().libraryList.dispatchEvent('click', { target: del });
+    const { editingRecipeId, editingBloomId } = h.getState();
+    assert.ok(![editingRecipeId, editingBloomId].includes(before[pair[kind]].id));
+    h.ctx[update]();
+    assert.equal(storedRecipes(h).length, before.length);
+  });
+}
 
 test('Live bugs: Cancel timer while disconnected says to connect and writes nothing', async () => {
   const rig = brewRig();
