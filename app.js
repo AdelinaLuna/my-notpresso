@@ -184,7 +184,8 @@ const state = {
 
   savedRecipes: [],
   recipeTempOverrides: {}, // Transient per-cup temperature overrides keyed by recipe.id: 1 (80°C), 0 (85°C), 2 (90°C), or 'split'
-  editingRecipeId: null,
+  editingRecipeId: null, // record loaded on the Custom tab
+  editingBloomId: null, // record loaded on the Bloom/Clean tab
   renamingRecipeIndex: null
 };
 
@@ -2655,6 +2656,8 @@ function bindSavedRecipeCardActions(container) {
       if (r && confirm(`Delete "${r.name}" from library?`)) {
         delete state.recipeTempOverrides[getRecipeTempKey(r, idx)];
         state.savedRecipes.splice(idx, 1);
+        if (state.editingRecipeId === r.id) state.editingRecipeId = null;
+        if (state.editingBloomId === r.id) state.editingBloomId = null;
         persistSavedRecipes();
         renderLibrary();
         renderFavoritesOnHome();
@@ -2952,7 +2955,7 @@ function saveRename() {
   const r = state.savedRecipes[state.renamingRecipeIndex];
   // A loaded recipe's name field that still shows the old name was not typed by the user.
   const input = r.kind === 'bloom' ? el.inputBloomRecipeName : el.inputCustomRecipeName;
-  if (r.id === state.editingRecipeId && input && input.value.trim() === r.name) input.value = newName;
+  if (r.id === (r.kind === 'bloom' ? state.editingBloomId : state.editingRecipeId) && input && input.value.trim() === r.name) input.value = newName;
   r.name = newName;
   persistSavedRecipes();
   renderLibrary();
@@ -2993,7 +2996,7 @@ function editRecipeInCustomTab(idx) {
     state.bloomWaitSec = r.waitSec || 60;
     state.bloomPhase2Ml = r.phase2Ml || 130;
     state.bloomTemp = r.temp !== undefined ? r.temp : 2;
-    state.editingRecipeId = r.id;
+    state.editingBloomId = r.id;
 
     el.sliderBloomPhase1Ml.value = state.bloomPhase1Ml;
     el.valBloomPhase1Ml.textContent = `${state.bloomPhase1Ml} ml`;
@@ -3066,7 +3069,7 @@ function updateCurrentCustomRecipe() {
     saveCurrentCustomRecipe();
     return;
   }
-  const idx = state.savedRecipes.findIndex(r => r.id === state.editingRecipeId && r.kind !== 'bloom');
+  const idx = state.savedRecipes.findIndex(r => r.id === state.editingRecipeId);
   if (idx === -1) {
     saveCurrentCustomRecipe();
     return;
@@ -3094,8 +3097,8 @@ function updateCurrentCustomRecipe() {
 
 function saveCurrentBloomRecipe() {
   const inputName = el.inputBloomRecipeName ? el.inputBloomRecipeName.value.trim() : '';
-  const existingIdx = state.editingRecipeId
-    ? state.savedRecipes.findIndex(r => r.id === state.editingRecipeId && r.kind === 'bloom')
+  const existingIdx = state.editingBloomId
+    ? state.savedRecipes.findIndex(r => r.id === state.editingBloomId && r.kind === 'bloom')
     : -1;
 
   if (existingIdx !== -1) {
@@ -3126,7 +3129,7 @@ function saveCurrentBloomRecipe() {
   };
 
   state.savedRecipes.unshift(newRecipe);
-  state.editingRecipeId = newRecipe.id;
+  state.editingBloomId = newRecipe.id;
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
@@ -4201,7 +4204,7 @@ function initListeners() {
 
   // Tab 3: Bloom & Cleaning Capsule Lab
   function applyBloomTemplate(p1, wait, p2, temp, activeBtn) {
-    state.editingRecipeId = null;
+    state.editingBloomId = null;
     [el.btnPresetCleaning, el.btnPresetBloomEsp, el.btnPresetBloomLungo].forEach(b => b.classList.remove('active-chip'));
     if (activeBtn) activeBtn.classList.add('active-chip');
     state.bloomPhase1Ml = p1;
