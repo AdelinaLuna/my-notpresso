@@ -36,7 +36,7 @@ function presetCard(ctx, key, onToggle) {
   }
 
   function temperature(stage, prop) {
-    temps[prop] = segments(`${def.name} ${stage === 'drink' ? '' : `${stage} `}temperature`, tempOptions(), (v) => {
+    temps[prop] = segments(`${def.name} ${stage === 'drink' ? '' : `${stage} `}temperature`, tempOptions({ words: true }), (v) => {
       if (stage === 'drink') state.selectedTemp = Number(v);
       change({ [prop]: Number(v) });
     });

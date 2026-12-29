@@ -68,7 +68,7 @@ function builderCard(ctx) {
         labels[ml] ? `${ml} ml (${labels[ml]})` : `${ml} ml`);
       return element;
     });
-    const temps = segments(`${title} temperature`, tempOptions(), (v) => change({ [`${prop}Temp`]: Number(v) }));
+    const temps = segments(`${title} temperature`, tempOptions({ words: true }), (v) => change({ [`${prop}Temp`]: Number(v) }));
     const badge = h('span', { class: 'craft-badge' });
     const element = h('section', { class: 'craft-stage', 'data-stage': kind },
       h('h3', {}, badge, ` ${title}`),
@@ -192,7 +192,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
       afterToggle(sync);
     }, 'tonal', { class: 'craft-template', toggle: true, 'data-template': id })
   }));
-  const temps = segments(`${title} temperature`, tempOptions(), (v) => change({ temp: Number(v) }));
+  const temps = segments(`${title} temperature`, tempOptions({ words: true }), (v) => change({ temp: Number(v) }));
   const name = nameField(`craftCycle-${key}`, 'Cycle name', `e.g. ${defaultName}`);
   const args = () => [cycle.phase1Ml, cycle.waitSec, cycle.phase2Ml, cycle.temp];
 
