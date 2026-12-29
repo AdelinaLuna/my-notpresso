@@ -71,6 +71,9 @@ export function classicUi(page, machine) {
     async startSoakTimer() {
       await byId('btnTriggerSoakTimer').click();
     },
+    async expectPresetCard(key, pattern) {
+      await expect(preset(key).locator('.drink-vol')).toHaveText(pattern);
+    },
     async expandPreset(key) {
       await preset(key).locator('.drink-name').click();
     },

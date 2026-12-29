@@ -557,6 +557,35 @@ export default function register(test, createAppHarness) {
     }
   });
 
+  test('Fix: a collapsed preset card shows its edits and brews them', async () => {
+    const edits = {
+      hotwater: [{ waterMl: 100 }, /100 ml/],
+      ristretto: [{ coffeeMl: 30 }, /30 ml/],
+      espresso: [{ temp: 2 }, /40 ml • Max 90°C/],
+      lungo: [{ coffeeMl: 90 }, /90 ml/],
+      americano: [{ coffeeMl: 60, waterTemp: 2 }, /60ml Coffee.*ml Water \(Max 90°C\)/],
+      'great-americano': [{ coffeeMl: 60 }, /160ml Water.*60ml Coffee/]
+    };
+    for (const [key, [edit, shown]] of Object.entries(edits)) {
+      const brewed = async (expanded) => {
+        const r = rig();
+        Object.assign(r.state.presetTweaks[key], edit);
+        assert.match(r.h.ctx.presetSubtitle(key, r.state.presetTweaks[key]), shown, key);
+        await r.h.ctx.executePresetDrink(key, expanded);
+        return JSON.stringify([r.writes(), r.state.activeWorkflow?.stage2]); // each rig is its own realm
+      };
+      assert.deepEqual(await brewed(false), await brewed(true), key);
+    }
+
+    // Untouched cards still run the machine's own programmes.
+    const r = rig();
+    await r.h.ctx.executePresetDrink('americano', false);
+    assert.deepEqual(r.writes(), ['03050704000000000005']);
+    r.state.presetTweaks.hotwater.waterMl = 100;
+    r.h.ctx.resetPresetTweak(r.state, 'hotwater');
+    assert.equal(r.h.ctx.presetSubtitle('hotwater', r.state.presetTweaks.hotwater), 'Clean Bypass Spout (Default 250 ml • Max 90°C)');
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

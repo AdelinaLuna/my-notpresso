@@ -12,7 +12,6 @@ import { h } from '../dom.js';
 const RANGE = { coffee: [15, 130], water: [25, 300] };
 const STAGE_NAME = { coffee: 'Coffee', water: 'Water' };
 const TEMPS = [1, 0, 2];
-const HOT_WATER_SUBTITLE = 'Clean Bypass Spout (Default 250 ml • Max 90°C)';
 const stageText = (kind, ml, temp) => `${ml}ml ${kind} ${getShortTempLabel(temp)}`;
 const splitText = (coffee, water) => `Split: coffee ${coffee} / water ${water}`;
 
@@ -104,7 +103,7 @@ function presetCard(ctx, key, onToggle) {
 
   function sync() {
     const cfg = tweak();
-    setText(subtitle, presetSubtitle(key, cfg) ?? HOT_WATER_SUBTITLE);
+    setText(subtitle, presetSubtitle(key, cfg));
     for (const [kind, { thumb, value }] of Object.entries(sliders)) {
       if (Number(thumb.value) !== cfg[`${kind}Ml`]) thumb.value = cfg[`${kind}Ml`];
       setText(value, presetVolumeLabel(state, kind, cfg[`${kind}Ml`]));

@@ -79,20 +79,27 @@ export function presetVolumeLabel(state, kind, ml) {
   return tag ? `(${tag}) ${ml} ml` : `${ml} ml`;
 }
 
-/** The line under a preset's name, or null when it is fixed text in the markup (hot water). */
+/** Whether a card's volumes, temperatures or stage order differ from the drink's own. */
+export function isPresetEdited(drinkKey, cfg) {
+  return Object.entries(PRESET_DRINK_DEFAULTS[drinkKey]).some(([prop, value]) => cfg[prop] !== value);
+}
+
+/** The line under a preset's name. It is all a collapsed card shows, so edits must appear in it. */
 export function presetSubtitle(drinkKey, cfg) {
   const def = PRESET_DRINK_DEFAULTS[drinkKey];
+  const temp = (code) => getTempLabel(code).replace('~', '');
   if (!isTwoStagePreset(def)) {
-    return ['ristretto', 'espresso', 'lungo'].includes(drinkKey) ? `Rotary Dial Preset (${def.coffeeMl} ml)` : null;
+    if (isPresetEdited(drinkKey, cfg)) return `Adjusted: ${def.coffeeMl > 0 ? cfg.coffeeMl : cfg.waterMl} ml • ${temp(cfg.temp)}`;
+    return drinkKey === 'hotwater' ? 'Clean Bypass Spout (Default 250 ml • Max 90°C)' : `Rotary Dial Preset (${def.coffeeMl} ml)`;
   }
   const waterFirst = cfg.seq === 'water-first';
-  if (drinkKey === 'americano') {
+  if (drinkKey === 'americano' && ['coffeeMl', 'waterMl', 'coffeeTemp', 'waterTemp'].every((p) => cfg[p] === def[p])) {
     return waterFirst
       ? `Rotary Dial Preset (${def.waterMl}ml + ${def.coffeeMl}ml)`
       : `Rotary Dial Preset (${def.coffeeMl}ml + ${def.waterMl}ml)`;
   }
-  const cDesc = `${cfg.coffeeMl}ml Coffee (${getTempLabel(cfg.coffeeTemp).replace('~', '')})`;
-  const wDesc = `${cfg.waterMl}ml Water (${getTempLabel(cfg.waterTemp).replace('~', '')})`;
+  const cDesc = `${cfg.coffeeMl}ml Coffee (${temp(cfg.coffeeTemp)})`;
+  const wDesc = `${cfg.waterMl}ml Water (${temp(cfg.waterTemp)})`;
   return waterFirst ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
 }
 

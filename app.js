@@ -1437,7 +1437,7 @@ function syncPresetCardUI(card, drinkKey) {
 
   const subtitle = presetSubtitle(drinkKey, cfg);
   const subtitleEl = card.querySelector('.drink-vol');
-  if (subtitle && subtitleEl) subtitleEl.textContent = subtitle;
+  if (subtitleEl) subtitleEl.textContent = subtitle;
 
   if (isTwoStagePreset(def)) {
     const iconEl = card.querySelector('.drink-icon');

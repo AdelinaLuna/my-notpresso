@@ -24,7 +24,7 @@
 
 import { BLE_UUIDS, PRESET_DRINK_DEFAULTS, SYSTEM_RINSE_STEPS, bytesToHex, buildSetRecipePayload, buildProgrammedBrewPayload } from './protocol.js';
 import { MACHINE_STATES } from './telemetry.js';
-import { getTempLabel, isTwoStagePreset, effectiveRecipeTempMode } from './drinks.js';
+import { getTempLabel, isTwoStagePreset, isPresetEdited, effectiveRecipeTempMode } from './drinks.js';
 
 export function createBrew(deps) {
   const { state, write, sleep, log, toast, onChange = () => {}, onRinse = () => {}, onRejected = () => {}, onStopped = () => {} } = deps;
@@ -307,10 +307,13 @@ export function createBrew(deps) {
 
   // --- Presets and saved recipes ---
 
-  function drink(drinkKey, useTweaks = false) {
+  function drink(drinkKey, expanded = false) {
     const def = PRESET_DRINK_DEFAULTS[drinkKey];
     if (!def) return;
-    const cfg = useTweaks ? (state.presetTweaks[drinkKey] || def) : def;
+    const tweak = state.presetTweaks[drinkKey];
+    // A collapsed card still shows its edits, so they are what it brews.
+    const useTweaks = expanded || (!!tweak && isPresetEdited(drinkKey, tweak));
+    const cfg = useTweaks ? (tweak || def) : def;
 
     if (isTwoStagePreset(def)) {
       const seq = cfg.seq || def.seq || 'coffee-first';

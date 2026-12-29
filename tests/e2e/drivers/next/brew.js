@@ -39,6 +39,9 @@ export function brew(page) {
     async expectSoakTimer(text) {
       await expect(sheet.locator('.soak-timer')).toHaveText(text);
     },
+    async expectPresetCard(key, pattern) {
+      await expect(preset(key).locator('.preset-sub')).toHaveText(pattern);
+    },
     async expandPreset(key) {
       await preset(key).locator('.preset-toggle').click();
     },

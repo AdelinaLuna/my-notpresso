@@ -132,6 +132,22 @@ test('a preset with its own volume and temperature brews a custom recipe', async
   ]);
 });
 
+test('a collapsed preset shows the edit made on it and brews that', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await machine.clearWrites();
+
+  await ui.expandPreset('espresso');
+  await ui.setPresetVolume('espresso', 'coffee', 55);
+  await ui.expandPreset('espresso'); // the same tap closes it
+  await ui.expectPresetCard('espresso', /55 ml/);
+  await ui.brewPreset('espresso');
+  await expect.poll(() => machine.writes()).toEqual([
+    cmd('01 10 08 00 00 01 00 37 00 00 00'),
+    cmd('03 05 07 04 00 00 00 00 00 07'),
+  ]);
+});
+
 test('reset returns an expanded preset to its factory button', async ({ page }) => {
   const { ui, machine } = await openApp(page);
   await ui.connect();
