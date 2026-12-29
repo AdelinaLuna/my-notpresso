@@ -1516,6 +1516,7 @@ function getShortTempLabel(tempCode) {
 }
 
 function startRun() {
+  state.pendingStage2Split = null;
   return ++state.runId;
 }
 
