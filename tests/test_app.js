@@ -233,6 +233,8 @@ function createMockElement(tagName = 'div', attrs = {}) {
       return null;
     },
     scrollIntoView() {},
+    focus() {},
+    select() {},
     setPointerCapture() {}
   };
   return elem;
@@ -608,7 +610,7 @@ test('Regression [#4 / d3d62dd]: syncCustomRecipeUI works and bloom edits update
   const countBefore = state.savedRecipes.length;
   const bloomId = state.savedRecipes[bloomIdx].id;
   h.ctx.editRecipeInCustomTab(bloomIdx);
-  assert.equal(state.editingRecipeId, bloomId);
+  assert.equal(state.editingBloomId, bloomId);
   el.inputBloomRecipeName.value = 'Updated Clean Macro';
   h.ctx.saveCurrentBloomRecipe();
   assert.equal(state.savedRecipes.length, countBefore);
@@ -1366,6 +1368,7 @@ test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order sw
   ameList.insertBefore = origInsert;
 
   // Swap Americano via its single swap button and confirm stage DOM, icon order, middle swap row, & badges flip
+  ameCard.classList.add('expanded'); // the swap button is only reachable on an open card
   await ameCard.querySelector('.btn-preset-swap-stages').dispatchEvent('click');
   assert.equal(state.presetTweaks.americano.seq, 'water-first');
   assert.equal(ameCard.querySelector('.drink-icon').textContent, '💧☕');
@@ -2341,6 +2344,836 @@ test('Fix: a dial size that could not be read back is reported and not stored', 
 (await import('./test_brew.js')).default(test, createAppHarness);
 (await import('./test_machine.js')).default(test, createAppHarness);
 (await import('./test_craft.js')).default(test, createAppHarness);
+
+// =========================================================================
+// SUITE 4: Nothing is sent after Stop
+// =========================================================================
+
+const ABORT_HEX = '03060102';
+const SPLIT_HEX = [
+  '0110080000010028000000', '03050704000000000207', // Stage 1: 40ml coffee @ 90C
+  '011008000002006e000000', '03050704000000000107'  // Stage 2: 110ml water @ 80C
+];
+
+// Connected app whose timers only run when the test fires them.
+function brewRig() {
+  const h = createAppHarness();
+  const timers = [];
+  h.ctx.setTimeout = (fn, ms) => timers.push({ fn, ms });
+  const state = h.getState();
+  const uuids = h.eval('BLE_UUIDS');
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_COMMAND, {});
+  const rig = { h, state, uuids, el: h.getEl(), txs: [], failWrite: () => false };
+  h.ctx.writeBleCharacteristic = async (_uuid, bytes) => {
+    const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    rig.txs.push(hex);
+    if (rig.failWrite(hex)) throw new Error('GATT write failed');
+  };
+  rig.flush = () => new Promise(r => setTimeout(r, 0));
+  rig.fire = async (ms) => {
+    await rig.flush();
+    const due = timers.filter(t => t.ms === ms);
+    assert.ok(due.length > 0, `no ${ms} ms wait pending`);
+    for (const t of due) timers.splice(timers.indexOf(t), 1);
+    for (const t of due) t.fn();
+    await rig.flush();
+  };
+  rig.slider = async (...bytes) => {
+    for (const b of bytes) h.ctx.handleRawCharacteristicBytes(uuids.CHAR_SLIDER, new Uint8Array([b]));
+    await rig.drain();
+  };
+  // let anything that was launched run its settle and recipe gaps
+  rig.drain = async () => {
+    await rig.flush();
+    for (let i = 0; i < 2; i++) {
+      for (const t of timers.filter(x => x.ms === 350 || x.ms === 250)) { timers.splice(timers.indexOf(t), 1); t.fn(); }
+      await rig.flush();
+    }
+  };
+  rig.sliderRequired = () => h.ctx.decodeCommandResponse(new Uint8Array([0xC3, 0x05, 0x02, 0x24, 0x12, ...new Array(15).fill(0)]));
+  return rig;
+}
+
+async function startSplit(rig) {
+  const p = rig.h.ctx.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 1 });
+  await rig.fire(250);
+  await p;
+}
+
+async function splitThroughStage2(rig) {
+  await startSplit(rig);
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+  await rig.fire(350);
+  await rig.fire(250);
+  await p;
+}
+
+test('Stop safety: untouched split brew sends the same bytes in order', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  assert.deepEqual(rig.txs, SPLIT_HEX);
+});
+
+test('Stop safety: Stop while waiting for the slider cancels Stage 2', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  rig.sliderRequired();
+  await rig.h.eval('brew.stop()');
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Stop safety: Stop after Stage 2 is sent, before status 4, forgets Stage 2', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  await rig.h.eval('brew.stop()');
+  rig.sliderRequired();
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Stop safety: Stop with a failing abort write still cancels Stage 2 and closes the modal', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  rig.sliderRequired();
+  rig.failWrite = hex => hex === ABORT_HEX;
+  await rig.h.eval('brew.stop()');
+  assert.equal(rig.el.toast.textContent, 'Stop failed: GATT write failed');
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Final review: a failed Stop while pouring says so and keeps Stop on screen', async () => {
+  for (const start of [startSplit, splitThroughStage2, rig => rig.h.ctx.brewPreset('Espresso', 1, 0)]) {
+    const rig = brewRig();
+    await start(rig);
+    rig.failWrite = hex => hex === ABORT_HEX;
+    await rig.h.eval('brew.stop()');
+    assert.equal(rig.el.toast.textContent, 'Stop failed: GATT write failed');
+    await rig.flush();
+    assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
+    assert.equal(rig.el.btnStopBrew.classList.contains('hidden'), false);
+    assert.equal(rig.state.isBrewing, true);
+  }
+});
+
+// The four flows that sit in the 250 ms recipe-to-brew gap, plus the top-up.
+const GAP_STARTS = {
+  custom: c => c.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 2 }),
+  split: c => c.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 1 }),
+  'water-pause': c => c.startWaterPauseSoakWorkflow(30, 30, 110, 0),
+  bloom: c => c.startTwoStageBloomMacro(30, 30, 80, 0),
+  'top-up': c => c.triggerPostBrewTopUp('water')
+};
+
+function assertNoLateUi(rig) {
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true, 'modal must stay closed');
+  assert.equal(rig.el.soakControlBox.classList.contains('hidden'), true, 'soak box must stay hidden');
+  assert.equal(rig.state.isBrewing, false);
+  assert.doesNotMatch(rig.el.toast.textContent, /error/i);
+}
+
+function resetBrewUi(rig) {
+  rig.el.brewModal.classList.add('hidden');
+  rig.el.soakControlBox.classList.add('hidden');
+}
+
+for (const [name, start] of Object.entries(GAP_STARTS)) {
+  test(`Stop safety: Stop in the 250 ms gap sends no brew (${name})`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    await rig.h.eval('brew.stop()');
+    await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 2);
+    assert.match(rig.txs[0], /^011008/);
+    assert.equal(rig.txs[1], ABORT_HEX);
+    assertNoLateUi(rig);
+  });
+}
+
+test('Stop safety: rejected command in the 250 ms gap sends no brew', async () => {
+  const rig = brewRig();
+  resetBrewUi(rig);
+  const p = GAP_STARTS['water-pause'](rig.h.ctx);
+  await rig.flush();
+  rig.h.ctx.decodeCommandResponse(new Uint8Array([0xC3, 0x05, 0x02, 0x36, 0x00, ...new Array(15).fill(0)]));
+  await rig.fire(250);
+  await p;
+  assert.equal(rig.txs.length, 1);
+  assertNoLateUi(rig);
+});
+
+for (const reconnect of [false, true]) {
+  test(`Stop safety: disconnect${reconnect ? ' and reconnect' : ''} in the 250 ms gap sends no brew`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    const p = GAP_STARTS.bloom(rig.h.ctx);
+    await rig.flush();
+    rig.h.ctx.onDisconnected();
+    if (reconnect) {
+      rig.state.isConnected = true;
+      rig.state.characteristics.set(rig.uuids.CHAR_COMMAND, {});
+    }
+    await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 1);
+    assertNoLateUi(rig);
+  });
+}
+
+for (const hexPrefix of ['011008', '030507']) {
+  test(`Stop safety: a write that fails after Stop shows no error toast (${hexPrefix})`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    let release;
+    rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+      const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      rig.txs.push(hex);
+      if (!hex.startsWith(hexPrefix)) return Promise.resolve();
+      return new Promise((_res, rej) => { release = () => rej(new Error('GATT disconnected')); });
+    };
+    const p = GAP_STARTS.custom(rig.h.ctx);
+    if (hexPrefix === '030507') await rig.fire(250);
+    await rig.flush();
+    await rig.h.eval('brew.stop()');
+    release();
+    await p;
+    assertNoLateUi(rig);
+  });
+}
+
+test('Stop safety: Stop while the brew write is in flight does not reopen the modal', async () => {
+  for (const start of [GAP_STARTS.custom, c => c.brewPreset('Espresso', 1, 0)]) {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    let release;
+    rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+      if (bytes[0] !== 0x03 || bytes[1] !== 0x05) return Promise.resolve();
+      return new Promise(res => { release = res; });
+    };
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    if (!release) await rig.fire(250);
+    await rig.h.eval('brew.stop()');
+    release();
+    await p;
+    assertNoLateUi(rig);
+  }
+});
+
+test('Stop safety: Stop in the 350 ms stage 2 settle sends nothing', async () => {
+  const rig = brewRig();
+  await startSplit(rig);
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+  await rig.flush();
+  await rig.h.eval('brew.stop()');
+  await rig.fire(600);
+  await rig.fire(350);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX.slice(0, 2), ABORT_HEX]);
+  await p;
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+});
+
+for (const restart of [false, true]) {
+  test(`Stop safety: Stop in the 400 ms rinse gap${restart ? ', then a new rinse,' : ''} sends no stale shot`, async () => {
+    const rig = brewRig();
+    await rig.h.ctx.startSystemRinseWorkflow();
+    await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+    const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+    await rig.flush();
+    await rig.h.eval('brew.stop()');
+    if (restart) await rig.h.ctx.startSystemRinseWorkflow();
+    const expected = rig.txs.slice();
+    await rig.fire(400);
+    await p;
+    assert.deepEqual(rig.txs, expected);
+  });
+}
+
+for (const drink of ['2', '7']) {
+  test(`Stop safety: Stop around the scheduled brew sends no schedule after abort (drink ${drink})`, async () => {
+    const rig = brewRig();
+    rig.el.selectScheduleDrink.value = drink;
+    rig.el.selectScheduleDelay.value = '600';
+    let release;
+    if (drink !== '7') {
+      // no gap for a preset: hold the schedule write itself
+      rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+        rig.txs.push(String(bytes[1]));
+        return bytes[1] === 0x05 ? new Promise(res => { release = res; }) : Promise.resolve();
+      };
+    }
+    const p = rig.h.ctx.scheduleHardwareBrew();
+    await rig.flush();
+    await rig.h.eval('brew.stop()');
+    if (release) release(); else await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 2);
+    assert.equal(rig.el.badgeScheduleStatus.textContent, 'Idle');
+    assert.doesNotMatch(rig.el.toast.textContent, /Scheduled|error/i);
+  });
+}
+
+test('Stop safety: a start in the 250 ms gap of another sends nothing', async () => {
+  const rig = brewRig();
+  const first = GAP_STARTS.custom(rig.h.ctx);
+  await rig.flush();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.fire(250);
+  await first;
+  assert.deepEqual(rig.txs.map(t => t.slice(0, 6)), ['011008', '030507']);
+  assert.match(rig.el.brewModalTitle.textContent, /Brewing Custom/);
+});
+
+for (const gap of [350, 250]) {
+  test(`Stop safety: a user start in the automatic stage 2 ${gap} ms gap sends no stage 2 brew`, async () => {
+    const rig = brewRig();
+    await startSplit(rig);
+    await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+    const stage2 = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+    if (gap === 250) await rig.fire(350);
+    await rig.flush();
+    await rig.h.ctx.brewPreset('Espresso', 1, 0);
+    await rig.fire(gap);
+    await rig.drain(); // before the await, so a missing guard fails instead of hanging
+    await stage2;
+    const sentStage2 = gap === 250 ? [SPLIT_HEX[2]] : [];
+    assert.deepEqual(rig.txs, [...SPLIT_HEX.slice(0, 2), ...sentStage2, '03050704000000000001']);
+  });
+}
+
+const NEW_STARTS = {
+  espresso: c => c.brewPreset('Espresso', 1, 0),
+  custom: c => c.brewCustomRecipe(40, 0, { temp: 2 }),
+  'water-pause': c => c.startWaterPauseSoakWorkflow(30, 30, 110, 0),
+  bloom: c => c.startTwoStageBloomMacro(30, 30, 80, 0),
+  rinse: c => c.startSystemRinseWorkflow()
+};
+
+for (const [name, start] of Object.entries(NEW_STARTS)) {
+  test(`Stop safety: a new ${name} start forgets a stale Stage 2`, async () => {
+    const rig = brewRig();
+    await splitThroughStage2(rig); // status 4 never arrives
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    if (!['espresso', 'rinse'].includes(name)) await rig.fire(250);
+    await p;
+    const expected = rig.txs.slice();
+    rig.sliderRequired();
+    await rig.slider(0x00, 0x02);
+    assert.deepEqual(rig.txs, expected);
+  });
+}
+
+// A brew finishing on the machine (scheduled or machine-button), then any countdown it armed.
+async function laterBrewFinishes(rig) {
+  rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  rig.h.ctx.handleWorkflowStatusUpdate(4, 2, true);
+  await rig.drain();
+  await tickSeconds(rig, 30);
+}
+
+async function tickSeconds(rig, n) {
+  for (let i = 0; i < n; i++) {
+    for (const t of Array.from(rig.h.activeIntervals.values())) if (t.ms === 1000) t.fn();
+    await rig.drain();
+  }
+}
+
+const SUPERSEDERS = {
+  schedule: c => c.scheduleHardwareBrew(),
+  'top-up': c => c.triggerPostBrewTopUp('water')
+};
+
+for (const first of ['split', 'water-pause', 'bloom']) {
+  for (const [second, supersede] of Object.entries(SUPERSEDERS)) {
+    test(`Stop safety: ${second} after a ${first} start leaves nothing of that run behind`, async () => {
+      const rig = brewRig();
+      rig.el.selectScheduleDrink.value = '2';
+      rig.el.selectScheduleDelay.value = '600';
+      const a = GAP_STARTS[first](rig.h.ctx);
+      await rig.fire(250);
+      await a;
+      const b = supersede(rig.h.ctx);
+      await rig.drain();
+      await b;
+      const expected = rig.txs.slice();
+      await laterBrewFinishes(rig);
+      assert.deepEqual(rig.txs, expected);
+      assert.equal(rig.el.soakControlBox.classList.contains('hidden'), true);
+    });
+  }
+}
+
+test('Stop safety: an old soak countdown does not fire phase 2 of a new bloom', async () => {
+  const rig = brewRig();
+  const a = rig.h.ctx.startTwoStageBloomMacro(30, 3, 80, 0);
+  await rig.fire(250);
+  await a;
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  await rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false); // 3 s countdown armed
+  const b = rig.h.ctx.startTwoStageBloomMacro(30, 30, 80, 0);
+  await rig.fire(250);
+  await b;
+  const expected = rig.txs.slice();
+  await tickSeconds(rig, 3);
+  assert.deepEqual(rig.txs, expected);
+});
+
+test('Stop safety: superseding a rinse resets its UI', async () => {
+  const rig = brewRig();
+  await rig.h.ctx.startSystemRinseWorkflow();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  assert.equal(rig.el.btnStartSystemRinse.disabled, false);
+  assert.equal(rig.el.badgeRinseStatus.textContent, 'Idle (5 Shots)');
+});
+
+// A fake machine dial: 06aa3a14 selects a slot, 06aa3a24 reads or writes the selected one.
+function dialRig() {
+  const h = createAppHarness();
+  h.ctx.setTimeout = (fn) => setTimeout(fn, 0); // real yields, so two dial flows can interleave
+  const state = h.getState();
+  const uuids = h.eval('BLE_UUIDS');
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_CUP_TARGET, {});
+  state.characteristics.set(uuids.CHAR_CUP_VOLUME, {});
+  const rig = { h, state, uuids, el: h.getEl(), slots: [25, 40, 110, 25, 125, 250], selected: 0, txs: [] };
+  h.ctx.writeBleCharacteristic = async (uuid, b) => {
+    rig.txs.push(h.ctx.bytesToHexNoSpaces(b));
+    if (uuid === uuids.CHAR_CUP_TARGET) rig.selected = b[1];
+    else rig.slots[rig.selected] = (b[0] << 8) | b[1];
+  };
+  h.ctx.readBleCharacteristic = async (uuid) => {
+    if (uuid !== uuids.CHAR_CUP_VOLUME) throw new Error('not faked');
+    const v = rig.slots[rig.selected];
+    return new Uint8Array([v >> 8, v & 0xFF]);
+  };
+  rig.pick = (idx, ml) => {
+    rig.el.selectCupTarget.value = String(idx);
+    rig.el.inputCupVolume.value = String(ml);
+  };
+  return rig;
+}
+const LOOP_TXS = ['0000', '0001', '0002', '0003', '0004', '0005'];
+
+for (const action of ['writeDialCupSize', 'readDialCupSize']) {
+  test(`Dial safety: ${action} while dial sizes load sends nothing and says so`, async () => {
+    const rig = dialRig();
+    const loop = rig.h.ctx.readInitialTelemetry();
+    while (rig.txs.length === 0) await new Promise(r => setTimeout(r, 0));
+    rig.pick(4, 140);
+    await rig.h.ctx[action]();
+    assert.match(rig.el.toast.textContent, /Still reading the machine/);
+    await loop;
+    assert.deepEqual(rig.txs, LOOP_TXS);
+    assert.deepEqual(rig.slots, [25, 40, 110, 25, 125, 250]);
+  });
+}
+
+test('Dial safety: loading waits for a running save, which lands in its own slot', async () => {
+  const rig = dialRig();
+  rig.pick(4, 140);
+  const save = rig.h.ctx.writeDialCupSize();
+  const loop = rig.h.ctx.readInitialTelemetry();
+  await save;
+  await loop;
+  assert.deepEqual(rig.slots, [25, 40, 110, 25, 140, 250]);
+  assert.deepEqual(rig.txs, ['0004', '008CFFFF', '0004', ...LOOP_TXS]);
+});
+
+for (const [name, breakIt] of Object.entries({
+  'a loop error': rig => { rig.h.ctx.applyMachineCupTargetVolume = () => { throw new Error('boom'); }; },
+  'an error outside the per-slot handling': rig => { rig.h.ctx.log = (m) => { if (m.includes('Select Dial') || m.includes('Initial dial')) throw new Error('boom'); }; },
+  'disconnect': rig => {
+    const write = rig.h.ctx.writeBleCharacteristic;
+    rig.h.ctx.writeBleCharacteristic = async (u, b) => {
+      if (b[1] === 2) rig.h.ctx.onDisconnected();
+      if (!rig.state.characteristics.size) throw new Error('not available');
+      return write(u, b);
+    };
+  }
+})) {
+  test(`Dial safety: the lock is free after ${name}`, async () => {
+    const rig = dialRig();
+    const { log: realLog, applyMachineCupTargetVolume: realApply, writeBleCharacteristic: realWrite } = rig.h.ctx;
+    breakIt(rig);
+    await rig.h.ctx.readInitialTelemetry().catch(() => {});
+    Object.assign(rig.h.ctx, { log: realLog, applyMachineCupTargetVolume: realApply, writeBleCharacteristic: realWrite });
+    rig.state.isConnected = true;
+    rig.txs.length = 0;
+    rig.pick(4, 140);
+    await rig.h.ctx.writeDialCupSize();
+    assert.equal(rig.slots[4], 140);
+  });
+}
+
+test('Dial safety: Read from Machine shows the machine value and later notifications still apply', async () => {
+  const rig = dialRig();
+  rig.slots[4] = 180;
+  rig.pick(4, 125);
+  await rig.h.ctx.readDialCupSize();
+  assert.equal(rig.el.valCupTargetMl.textContent, '180 ml');
+  assert.equal(rig.el.inputCupVolume.value, '180');
+  rig.h.ctx.handleRawCharacteristicBytes(rig.uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 0x96]));
+  assert.equal(rig.el.valCupTargetMl.textContent, '150 ml');
+});
+
+test('Dial safety: notifications still apply after Read from Machine fails', async () => {
+  const rig = dialRig();
+  rig.h.ctx.writeBleCharacteristic = async () => { throw new Error('GATT write failed'); };
+  rig.pick(4, 125);
+  await rig.h.ctx.readDialCupSize();
+  rig.h.ctx.handleRawCharacteristicBytes(rig.uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 0x96]));
+  assert.equal(rig.el.valCupTargetMl.textContent, '150 ml');
+});
+
+async function quickBrew(drink, edit) {
+  const rig = brewRig();
+  const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === drink);
+  if (edit) Object.assign(rig.state.presetTweaks[drink], edit);
+  const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
+  await rig.fire(250);
+  await done;
+  return rig.txs;
+}
+
+test('Dial safety: the collapsed Great Americano quick button brews what the card shows', async () => {
+  assert.deepEqual(
+    await quickBrew('great-americano', { coffeeMl: 60, waterMl: 200, coffeeTemp: 1, waterTemp: 0, seq: 'coffee-first' }),
+    ['011008000001003c000000', '03050704000000000107']
+  );
+});
+
+test('Dial safety: an unedited Great Americano quick brew sends the default bytes', async () => {
+  assert.deepEqual(await quickBrew('great-americano'), ['01100800000200a0000000', '03050704000000000107']);
+});
+
+// Unlike v0.15.0's Classic card, a collapsed card here shows its edits, so its quick button brews them.
+for (const [drink, edit, recipe] of [
+  ['espresso', { coffeeMl: 60 }, '011008000001003c000000'],
+  ['americano', { coffeeMl: 60, waterMl: 200 }, '011008000001003c0200c8']
+]) {
+  test(`Dial safety: the quick ${drink} button brews the edits its card shows`, async () => {
+    assert.deepEqual(await quickBrew(drink, edit), [recipe, '03050704000000000007']);
+  });
+}
+
+// =========================================================================
+// SUITE 6: Remaining live-app bugs
+// =========================================================================
+
+// Brew/schedule writes (03 05) stay pending until released.
+function holdBrews(rig) {
+  const held = [];
+  rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+    rig.txs.push(rig.h.ctx.bytesToHexNoSpaces(bytes));
+    if (bytes[0] !== 0x03 || bytes[1] !== 0x05) return Promise.resolve();
+    return new Promise((resolve, reject) => held.push({ resolve, reject }));
+  };
+  return held;
+}
+const brews = rig => rig.txs.filter(t => t.startsWith('0305')).length;
+
+const USER_STARTS = {
+  ...GAP_STARTS,
+  espresso: c => c.brewPreset('Espresso', 1, 0),
+  rinse: c => c.startSystemRinseWorkflow(),
+  schedule: c => c.scheduleHardwareBrew()
+};
+
+for (const [name, start] of Object.entries(USER_STARTS)) {
+  test(`Live bugs: a double tap sends one ${name} brew, and the next tap works`, async () => {
+    const rig = brewRig();
+    rig.el.selectScheduleDrink.value = '7';
+    rig.el.selectScheduleDelay.value = '600';
+    const held = holdBrews(rig);
+    const a = start(rig.h.ctx);
+    await rig.flush();
+    const b = start(rig.h.ctx); // recipe gap, or the brew write itself
+    await rig.drain();
+    const c = start(rig.h.ctx); // brew write still pending
+    await rig.drain();
+    assert.equal(brews(rig), 1);
+    const sent = rig.txs.length;
+    assert.ok(sent <= 2);
+    held[0].resolve();
+    await Promise.all([a, b, c]);
+    const d = start(rig.h.ctx);
+    await rig.drain();
+    assert.equal(brews(rig), 2);
+    held[1].resolve();
+    await d;
+  });
+}
+
+test('Live bugs: a start right after Stop works, and the old write settling late does not unlock it', async () => {
+  const rig = brewRig();
+  const held = holdBrews(rig);
+  const a = rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  await rig.h.eval('brew.stop()');
+  const b = rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.flush();
+  assert.equal(brews(rig), 2);
+  held[0].resolve();
+  await a;
+  const c = rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  assert.equal(brews(rig), 2);
+  held[1].resolve();
+  await Promise.all([b, c]);
+});
+
+test('Live bugs: a brew write that never settles does not block brewing after a disconnect', async () => {
+  const rig = brewRig();
+  holdBrews(rig);
+  rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  rig.h.ctx.onDisconnected();
+  rig.state.isConnected = true;
+  rig.state.characteristics.set(rig.uuids.CHAR_COMMAND, {});
+  rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.flush();
+  assert.deepEqual(rig.txs, ['03050704000000000001', '03050704000000000002']);
+});
+
+test('Live bugs: a failed start does not block the next one', async () => {
+  const rig = brewRig();
+  rig.failWrite = () => true;
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  assert.equal(rig.txs.length, 2);
+});
+
+const storedRecipes = h => JSON.parse(h.storage.get('notpresso_saved_recipes_v3'));
+function renameRecipe(h, idx, name) {
+  h.ctx.openRenameModal(idx);
+  h.getEl().inputRenameName.value = name;
+  h.ctx.saveRename();
+}
+
+for (const [kind, update, input] of [
+  ['custom', 'updateCurrentCustomRecipe', 'inputCustomRecipeName'],
+  ['bloom', 'saveCurrentBloomRecipe', 'inputBloomRecipeName']
+]) {
+  test(`Live bugs: renaming a loaded ${kind} recipe survives its update`, () => {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    renameRecipe(h, idx, 'Renamed');
+    h.ctx[update]();
+    assert.equal(storedRecipes(h)[idx].name, 'Renamed');
+  });
+
+  test(`Live bugs: a name typed for a ${kind} recipe wins over an earlier rename`, () => {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    h.getEl()[input].value = 'Typed';
+    renameRecipe(h, idx, 'Renamed');
+    h.ctx[update]();
+    assert.equal(storedRecipes(h)[idx].name, 'Typed');
+  });
+}
+
+function loadedPair() {
+  const h = createAppHarness();
+  const list = h.getState().savedRecipes;
+  const custom = list.findIndex(r => r.kind === 'custom');
+  const bloom = list.findIndex(r => r.kind === 'bloom');
+  return { h, custom, bloom, before: JSON.parse(JSON.stringify(list)) };
+}
+
+test('Live bugs: Custom update after loading a bloom favorite leaves the bloom record alone', () => {
+  const { h, bloom, before } = loadedPair();
+  h.ctx.editRecipeInCustomTab(bloom);
+  h.ctx.updateCurrentCustomRecipe();
+  const after = storedRecipes(h);
+  assert.deepEqual(after.find(r => r.id === before[bloom].id), before[bloom]);
+  assert.equal(after.length, before.length + 1);
+});
+
+for (const [kind, other, update] of [
+  ['custom', 'bloom', 'updateCurrentCustomRecipe'],
+  ['bloom', 'custom', 'saveCurrentBloomRecipe']
+]) {
+  test(`Live bugs: after loading a ${other} recipe, the ${kind} update still changes its own, keeping a rename`, () => {
+    const pair = loadedPair();
+    const { h, before } = pair;
+    h.ctx.editRecipeInCustomTab(pair[kind]);
+    h.ctx.editRecipeInCustomTab(pair[other]);
+    renameRecipe(h, pair[kind], 'Renamed');
+    h.ctx[update]();
+    const after = storedRecipes(h);
+    assert.equal(after.length, before.length);
+    assert.equal(after[pair[kind]].name, 'Renamed');
+    assert.deepEqual(after[pair[other]], before[pair[other]]);
+  });
+
+  test(`Live bugs: deleting the loaded ${kind} recipe forgets it`, async () => {
+    const pair = loadedPair();
+    const { h, before } = pair;
+    h.ctx.editRecipeInCustomTab(pair[kind]);
+    const del = h.doc.createElement('button');
+    del.className = 'btn-del-saved';
+    del.dataset.idx = String(pair[kind]);
+    await h.getEl().libraryList.dispatchEvent('click', { target: del });
+    const { editingRecipeId, editingBloomId } = h.getState();
+    assert.ok(![editingRecipeId, editingBloomId].includes(before[pair[kind]].id));
+    h.ctx[update]();
+    assert.equal(storedRecipes(h).length, before.length);
+  });
+}
+
+test('Live bugs: Cancel timer while disconnected says to connect and writes nothing', async () => {
+  const rig = brewRig();
+  rig.state.isConnected = false;
+  await rig.el.btnCancelSchedule.dispatchEvent('click');
+  await rig.flush();
+  assert.equal(rig.el.toast.textContent, 'Please connect to the machine first!');
+  assert.deepEqual(rig.txs, []);
+});
+
+test('Live bugs: the restore confirmation says own recipes are deleted', () => {
+  const h = createAppHarness();
+  let asked = '';
+  h.ctx.confirm = (m) => { asked = m; return false; };
+  h.ctx.restoreCuratedFavorites();
+  assert.match(asked, /your own saved recipes will be deleted/);
+});
+
+test('Live bugs: a collapsed Americano card describes what its quick button brews', async () => {
+  const rig = brewRig();
+  const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === 'americano');
+  const head = () => [card.querySelector('.drink-icon').textContent, card.querySelector('.drink-vol').textContent];
+  const toggle = () => card.querySelector('.drink-card-main').dispatchEvent('click');
+  rig.h.ctx.applyMachineCupTargetVolume(3, 25);
+  rig.h.ctx.applyMachineCupTargetVolume(4, 125);
+  await toggle();
+  await card.querySelector('.btn-preset-swap-stages').dispatchEvent('click');
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (125ml + 25ml)']);
+  await toggle();
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (125ml + 25ml)']);
+  rig.h.ctx.applyMachineCupTargetVolume(4, 150);
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (150ml + 25ml)']);
+  const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
+  await rig.fire(250);
+  await done;
+  assert.deepEqual(rig.txs, ['0110080000020096010019', '03050704000000000007']);
+  await toggle();
+  assert.equal(head()[0], '💧☕');
+});
+
+test('Live bugs: a save with no readback is reported as unconfirmed', async () => {
+  const rig = dialRig();
+  rig.h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  const write = rig.h.ctx.writeBleCharacteristic;
+  rig.h.ctx.writeBleCharacteristic = async (uuid, b) => {
+    await write(uuid, b);
+    if (uuid === rig.uuids.CHAR_CUP_VOLUME) rig.h.ctx.onDisconnected();
+  };
+  rig.pick(4, 140);
+  await rig.h.ctx.writeDialCupSize();
+  assert.match(rig.el.toast.textContent, /could not confirm/i);
+  assert.doesNotMatch(rig.el.toast.textContent, /Saved/);
+});
+
+test('Live bugs: a size read for one slot is not shown after the dropdown moved', async () => {
+  const rig = dialRig();
+  rig.slots[4] = 180;
+  rig.pick(4, 125);
+  rig.el.valCupTargetMl.textContent = '40 ml';
+  const read = rig.h.ctx.readBleCharacteristic;
+  rig.h.ctx.readBleCharacteristic = async (uuid) => {
+    const v = await read(uuid);
+    rig.pick(1, 40);
+    return v;
+  };
+  await rig.h.ctx.readDialCupSize();
+  assert.equal(rig.el.inputCupVolume.value, '40');
+  assert.equal(rig.el.valCupTargetMl.textContent, '40 ml');
+  assert.equal(JSON.parse(rig.h.storage.get('notpresso_machine_dial_v2'))[4], 180);
+});
+
+for (const [name, bytes] of [['empty', []], ['zero', [0, 0]], ['501 ml', [1, 0xF5]]]) {
+  test(`Live bugs: Read from Machine says so when the value is ${name}`, async () => {
+    const rig = dialRig();
+    rig.pick(4, 125);
+    rig.h.ctx.readBleCharacteristic = async () => new Uint8Array(bytes);
+    await rig.h.ctx.readDialCupSize();
+    assert.match(rig.el.toast.textContent, /no usable dial size/);
+    assert.equal(rig.el.inputCupVolume.value, '125');
+  });
+}
+
+test('Final review: the closing timer of an immediate finish leaves a new brew and its Stop on screen', async () => {
+  const rig = brewRig();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  rig.h.ctx.finishBrewTracking({ immediate: true });
+  await rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
+});
+
+test('Final review: a size that could not be read back is not stored on the phone', async () => {
+  const rig = dialRig();
+  rig.h.ctx.applyMachineCupTargetVolume(4, 125);
+  rig.h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  rig.pick(4, 140);
+  await rig.h.ctx.writeDialCupSize();
+  assert.match(rig.el.toast.textContent, /could not confirm/i);
+  assert.equal(JSON.parse(rig.h.storage.get('notpresso_machine_dial_v2'))[4], 125);
+  assert.equal(rig.state.machineDialVolumes[4], 125);
+});
+
+test('Final review: an update after restoring defaults does not overwrite a restored recipe', () => {
+  for (const [kind, update] of [['custom', 'updateCurrentCustomRecipe'], ['bloom', 'saveCurrentBloomRecipe']]) {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    h.ctx.confirm = () => true;
+    h.ctx.restoreCuratedFavorites();
+    const restored = storedRecipes(h);
+    h.ctx[update]();
+    const after = storedRecipes(h);
+    assert.equal(after.length, restored.length + 1);
+    assert.deepEqual(after.slice(1), restored);
+  }
+});
+
+test('Final review: Stop during a rinse write does not reopen the modal', async () => {
+  const rig = brewRig();
+  resetBrewUi(rig);
+  const held = holdBrews(rig);
+  const p = rig.h.ctx.startSystemRinseWorkflow();
+  await rig.flush();
+  await rig.h.eval('brew.stop()');
+  held[0].resolve();
+  await p;
+  assertNoLateUi(rig);
+});
+
+test('Final review: a bloom template tapped after loading a bloom recipe saves a new one', async () => {
+  for (const button of ['btnPresetCleaning', 'btnPresetBloomEsp', 'btnPresetBloomLungo']) {
+    const { h, bloom, before } = loadedPair();
+    h.ctx.editRecipeInCustomTab(bloom);
+    await h.getEl()[button].dispatchEvent('click');
+    h.ctx.saveCurrentBloomRecipe();
+    const after = storedRecipes(h);
+    assert.equal(after.length, before.length + 1);
+    assert.deepEqual(after.find(r => r.id === before[bloom].id), before[bloom]);
+  }
+});
 
 // Execute all tests sequentially
 let passed = 0;

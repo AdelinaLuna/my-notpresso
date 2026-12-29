@@ -1,6 +1,6 @@
 # Notpresso Expert — Release Notes
 
-Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in `app.js` across every major, minor, and patch release.
+Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in `src/core/version.js` across every major, minor, and patch release.
 
 ---
 
@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.15`** — The M3 component test page (`/m3e-test.html`) shows nav bar icons, keeps its theme and slider value across reloads, closes its bottom sheet on Android Back, keeps the sheet's last item above the bottom toolbar, and fits its nav bar on 360px and 412px screens (the page no longer scrolls sideways).
 - **`v0.14.14`** — Force-refresh (logo hold) and Service Worker updates no longer wipe the offline cache or registration of the upcoming `/next/` UI.
 - **`v0.14.13`** — Shows a live 10-minute countdown after emptying the system (the machine is blocked by hardware) and adds an Emptying System / Frost Protection guide.
@@ -38,7 +39,14 @@ High-level user benefits across meaningful releases (newest first):
 
 ## 2. Detailed Technical Changelog (Per-Version)
 
-> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.15.0` — `2026-12-29`
+- **`src/core/brew.js`, `app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
+- **`src/core/dial.js`, `src/core/session.js`, `app.js` (dial sizes)**: The connect-time read of the six slots and user reads or saves never interleave. **Read from Machine** applies the value it reads. A save that could not be read back is reported as unconfirmed and not stored.
+- **`src/core/drinks.js`, `src/core/craft.js`, `app.js` (recipes)**: The Custom and Bloom tabs each update only the recipe they loaded and keep a rename. The restore confirmation says that own recipes are deleted. Cancel timer asks to connect when disconnected.
+- **`sw.js`**: Carries the release version, checked by a test, so installed apps notice every release. No change to stored data or its format.
+- **`tests/test_app.js`**: 82 new regression tests. Not verified on a real machine.
 
 ### `v0.14.15` — `2026-12-28`
 - **`m3e-test.html`**: Nav bar items get inline Material Icons SVGs (Apache-2.0, credited in the README). Theme and slider value persist under `localStorage` key `notpresso_m3_prefs`. An open bottom sheet owns one history entry, so Android Back closes it and closing by any other route leaves no stale entry. The sheet reserves 56px plus the safe area at the bottom; the 56px is an assumed toolbar height, not measured on a device.
