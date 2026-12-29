@@ -1900,6 +1900,106 @@ test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide 
   assert.match(card, /typo in the manual/);
 });
 
+// =========================================================================
+// SUITE 4: Nothing is sent after Stop
+// =========================================================================
+
+const ABORT_HEX = '03060102';
+const SPLIT_HEX = [
+  '0110080000010028000000', '03050704000000000207', // Stage 1: 40ml coffee @ 90C
+  '011008000002006e000000', '03050704000000000107'  // Stage 2: 110ml water @ 80C
+];
+
+// Connected app whose timers only run when the test fires them.
+function brewRig() {
+  const h = createAppHarness();
+  const timers = [];
+  h.ctx.setTimeout = (fn, ms) => timers.push({ fn, ms });
+  const state = h.getState();
+  const uuids = h.eval('BLE_UUIDS');
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_COMMAND, {});
+  const rig = { h, state, uuids, el: h.getEl(), txs: [], failWrite: () => false };
+  h.ctx.writeBleCharacteristic = async (_uuid, bytes) => {
+    const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    rig.txs.push(hex);
+    if (rig.failWrite(hex)) throw new Error('GATT write failed');
+  };
+  rig.flush = () => new Promise(r => setTimeout(r, 0));
+  rig.fire = async (ms) => {
+    await rig.flush();
+    const due = timers.filter(t => t.ms === ms);
+    assert.ok(due.length > 0, `no ${ms} ms wait pending`);
+    for (const t of due) timers.splice(timers.indexOf(t), 1);
+    for (const t of due) t.fn();
+    await rig.flush();
+  };
+  rig.slider = async (...bytes) => {
+    for (const b of bytes) h.ctx.handleRawCharacteristicBytes(uuids.CHAR_SLIDER, new Uint8Array([b]));
+    await rig.flush();
+    // let any stage 2 this launched run its settle and recipe gaps
+    for (let i = 0; i < 2; i++) {
+      for (const t of timers.filter(x => x.ms === 350 || x.ms === 250)) { timers.splice(timers.indexOf(t), 1); t.fn(); }
+      await rig.flush();
+    }
+  };
+  rig.sliderRequired = () => h.ctx.decodeCommandResponse(new Uint8Array([0xC3, 0x05, 0x02, 0x24, 0x12, ...new Array(15).fill(0)]));
+  return rig;
+}
+
+async function startSplit(rig) {
+  const p = rig.h.ctx.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 1 });
+  await rig.fire(250);
+  await p;
+}
+
+async function splitThroughStage2(rig) {
+  await startSplit(rig);
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+  await rig.fire(350);
+  await rig.fire(250);
+  await p;
+}
+
+test('Stop safety: untouched split brew sends the same bytes in order', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  assert.deepEqual(rig.txs, SPLIT_HEX);
+});
+
+test('Stop safety: Stop while waiting for the slider cancels Stage 2', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  rig.sliderRequired();
+  await rig.h.ctx.emergencyStop();
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Stop safety: Stop after Stage 2 is sent, before status 4, forgets Stage 2', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  await rig.h.ctx.emergencyStop();
+  rig.sliderRequired();
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Stop safety: Stop with a failing abort write still cancels Stage 2 and closes the modal', async () => {
+  const rig = brewRig();
+  await splitThroughStage2(rig);
+  rig.sliderRequired();
+  rig.failWrite = hex => hex === ABORT_HEX;
+  await rig.h.ctx.emergencyStop();
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+  await rig.slider(0x00, 0x02);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
