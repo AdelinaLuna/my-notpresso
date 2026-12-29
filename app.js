@@ -2146,7 +2146,9 @@ async function writeDialCupSize() {
     const finalVol = (verifiedVol !== null && verifiedVol >= 10 && verifiedVol <= 500) ? verifiedVol : volMl;
 
     applyMachineCupTargetVolume(targetIdx, finalVol);
-    if (verifiedVol !== null && verifiedVol !== volMl) {
+    if (verifiedVol === null) {
+      showToast(`Could not confirm that dial ${targetIdx} saved ${volMl} ml.`);
+    } else if (verifiedVol !== volMl) {
       showToast(`Dial ${targetIdx} mismatch: sent ${volMl} ml, machine read ${verifiedVol} ml!`);
     } else {
       showToast(`Saved ${finalVol} ml to rotary dial!`);
