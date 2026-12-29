@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.13`** — Shows a live 10-minute countdown after emptying the system (the machine is blocked by hardware) and adds an Emptying System / Frost Protection guide.
 - **`v0.14.12`** — Auth Key extractor writes a safer `.env` file from backup values.
 - **`v0.14.11`** — Auth Key extractor no longer passes terminal control characters from backup files to your screen.
@@ -37,6 +38,13 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.15.0` — `2026-12-29`
+- **`app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
+- **`app.js` (dial sizes)**: The connect-time read of the six slots and user reads or saves never interleave. **Read from Machine** applies the value it reads. A save that could not be read back is reported as unconfirmed and not stored.
+- **`app.js` (recipes)**: The Custom and Bloom tabs each update only the recipe they loaded and keep a rename. The restore confirmation says that own recipes are deleted. Cancel timer asks to connect when disconnected.
+- **`sw.js`**: Carries the release version, checked by a test, so installed apps notice every release. No change to stored data or its format.
+- **`tests/test_app.js`**: 82 new regression tests. Not verified on a real machine.
 
 ### `v0.14.13` — `2026-12-28`
 - **`app.js`, `index.html`, `styles.css`, `tests/test_app.js`**: Starts a 10-minute emptying lockout on the `06aa3a12` transition `7 (STEAM_OUT) -> 9 (POWER_SAVE)`, persisted in `localStorage` (`notpresso_emptying_lockout_until`) and shown as a live mm:ss warning on the main screen; screen readers get only the start and end messages. The LED banner no longer shows "Standby / OFF" during the lockout. Adds the "Emptying the System / Frost Protection" guide card beside the Descaling Guide (Manual p. 16).
