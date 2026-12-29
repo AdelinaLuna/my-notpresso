@@ -83,7 +83,8 @@ export function mount(root, ctx) {
       h('m3e-button', { variant: 'outlined', onclick: () => ctx.emit('open-manual') }, 'User manual'),
       h('m3e-button', { variant: 'outlined', onclick: () => ctx.emit('open-logs') }, 'BLE logs')),
     h('p', {}, 'You can also hold the Settings button for 3 seconds.'),
-    h('p', {}, h('a', { href: '../' }, 'Switch to Classic UI')),
+    // Deployed, this app is /next/ and Classic is one level up; a plain checkout has it as a file.
+    h('p', {}, h('a', { href: location.pathname.includes('/next/') ? '../' : './classic.html' }, 'Switch to Classic UI')),
     h('h3', {}, 'Machine'),
     h('m3e-button', { variant: 'filled', class: 'danger', onclick: factoryReset }, 'Factory reset (03 07 00)'),
     h('p', { class: 'about' }, 'Notpresso M3 \u00b7 Offline BLE controller'));

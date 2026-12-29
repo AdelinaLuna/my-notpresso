@@ -999,9 +999,9 @@ test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Clas
   assert.ok(INDEX_HTML.includes('<link rel="icon" type="image/svg+xml" href="icon-m3.svg">'));
 });
 
-test('Feature [#33]: M3 Settings links back to Classic at ../ and M3-only prefs use notpresso_m3_prefs', () => {
+test('Feature [#33]: M3 Settings links back to Classic (../ under /next/) and M3-only prefs use notpresso_m3_prefs', () => {
   const settings = fs.readFileSync(path.join(ROOT_DIR, 'src/ui/views/settings.js'), 'utf8');
-  assert.match(settings, /href: '\.\.\/' \}, 'Switch to Classic UI'/);
+  assert.match(settings, /href: location\.pathname\.includes\('\/next\/'\) \? '\.\.\/' : '\.\/classic\.html' \}, 'Switch to Classic UI'/);
   assert.match(fs.readFileSync(path.join(ROOT_DIR, 'src/ui/theme.js'), 'utf8'), /PREFS_KEY = 'notpresso_m3_prefs'/);
   const h = createAppHarness();
   assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');

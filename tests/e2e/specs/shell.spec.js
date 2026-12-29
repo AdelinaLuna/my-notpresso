@@ -310,3 +310,8 @@ test('the drink icon setting sits beside the theme, survives reload and keeps th
   await page.locator('#btnSettings').click();
   await expect(drinkIconSwitch(page)).toHaveJSProperty('checked', true);
 });
+
+test('Switch to Classic UI opens Classic from a plain checkout', async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator('a', { hasText: 'Switch to Classic UI' })).toHaveAttribute('href', './classic.html');
+});
