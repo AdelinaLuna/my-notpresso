@@ -237,3 +237,24 @@ test('a cycle card never overwrites the recipe loaded in the other one', async (
   expect(after).toHaveLength(before.length + 1);
   expect(after.slice(1)).toEqual(before);
 });
+
+// New UI only: rename lives in Saved while Craft keeps the recipe loaded.
+test('a rename made in Saved survives the next save in Craft', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui } = await openApp(page);
+  const names = async () => (await saved(page)).map((r) => r.name);
+
+  for (const [name, renamed, saveAgain] of [
+    ['Espresso Medium Americano', 'Morning cup', () => ui.updateCustom()],
+    ['Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)', 'Slow bloom', () => page.locator('.craft-cycle[data-cycle="bloom"] .craft-save').click()],
+  ]) {
+    await ui.goTab('saved');
+    await ui.editLibraryItem(name);
+    await ui.goTab('saved');
+    await ui.renameLibraryItem(name, renamed);
+    await ui.goTab('custom');
+    await saveAgain();
+    expect(await names()).toContain(renamed);
+    expect(await names()).not.toContain(name);
+  }
+});

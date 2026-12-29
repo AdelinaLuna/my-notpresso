@@ -39,7 +39,19 @@ function nameField(id, label, placeholder) {
   const input = h('input', { id, type: 'text', maxlength: 45, placeholder, autocomplete: 'off' });
   const element = h('m3e-form-field', { variant: 'outlined', 'hide-subscript': 'always' },
     h('label', { slot: 'label', for: id }, label), input);
-  return { input, element };
+  let shown = null; // the saved recipe the field is naming
+  return {
+    input,
+    element,
+    track(recipe) { shown = { id: recipe.id, name: recipe.name }; },
+    // A rename made in Saved must reach the field, or the next save puts the old name back.
+    follow(recipes) {
+      const recipe = shown && recipes.find((r) => r.id === shown.id);
+      if (!recipe || recipe.name === shown.name) return;
+      if (input.value.trim() === shown.name) input.value = recipe.name;
+      shown.name = recipe.name;
+    }
+  };
 }
 
 function builderCard(ctx) {
@@ -81,15 +93,16 @@ function builderCard(ctx) {
   const brew = button('', 'craft-brew', () => ctx.brew.custom(state.customCoffeeMl, state.customWaterMl), 'filled');
   const update = button('Update existing', 'craft-update', () => {
     const { recipe, updated } = updateCustomRecipe(state, name.input.value.trim());
-    done(updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
+    done(recipe, updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
   }, 'outlined', { hidden: true });
   const save = button('Save to library', 'craft-save', () => {
     const recipe = saveCustomRecipe(state, name.input.value.trim());
-    done(`Saved "${recipe.name}" to Library!`);
+    done(recipe, `Saved "${recipe.name}" to Library!`);
   });
 
-  function done(message) {
+  function done(recipe, message) {
     update.hidden = false;
+    name.track(recipe);
     ctx.saveRecipes();
     ctx.snackbar(message);
   }
@@ -137,6 +150,7 @@ function builderCard(ctx) {
     h('div', { class: 'craft-actions' }, save, update));
 
   ctx.on('dial', syncDialChips);
+  ctx.on('recipes', () => name.follow(state.savedRecipes));
   ctx.on('new-recipe', () => {
     state.editingRecipeId = null;
     name.input.value = '';
@@ -150,6 +164,7 @@ function builderCard(ctx) {
     load(recipe) {
       loadCustomRecipe(state, recipe);
       name.input.value = recipe.name;
+      name.track(recipe);
       update.hidden = false;
       sync();
     }
@@ -194,6 +209,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
   function save() {
     const { recipe, updated } = saveCycle(state, editingId, name.input.value.trim(), cycle, defaultName);
     editingId = recipe.id;
+    name.track(recipe);
     ctx.saveRecipes();
     ctx.snackbar(updated ? `Updated "${recipe.name}"` : `Saved "${recipe.name}"`);
   }
@@ -215,6 +231,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
     button('Run 2-stage macro', 'craft-macro', () => ctx.brew.bloom(...args())),
     button('Save cycle to library', 'craft-save', save));
   ctx.on('new-recipe', () => { editingId = null; }); // "New recipe" in Saved: the next save adds one
+  ctx.on('recipes', () => name.follow(state.savedRecipes));
   sync();
 
   return {
@@ -223,6 +240,7 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
       cycle = cycleOfRecipe(recipe);
       editingId = recipe.id;
       name.input.value = recipe.name;
+      name.track(recipe);
       sync();
     }
   };
