@@ -944,26 +944,34 @@ async function readInitialTelemetry() {
   }
 
   if (state.characteristics.has(BLE_UUIDS.CHAR_CUP_TARGET) && state.characteristics.has(BLE_UUIDS.CHAR_CUP_VOLUME)) {
-    for (const targetIdx of [0, 1, 2, 3, 4, 5]) {
-      try {
-        state.lastCupTargetIdx = targetIdx;
-        const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
-        log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)}`, 'tx');
-        await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-        await sleep(120);
-        const volBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
-        if (volBytes && volBytes.length >= 2) {
-          const vol = ((volBytes[0] & 0xFF) << 8) | (volBytes[1] & 0xFF);
-          applyMachineCupTargetVolume(targetIdx, vol);
-          log(`[06aa3a24 Dial ${targetIdx}] ${vol} ml (${bytesToHex(volBytes)})`, 'rx');
-        } else {
-          log(`[06aa3a24 Dial ${targetIdx}] Empty/short response (${volBytes ? volBytes.length : 0}B)`, 'warn');
+    // Select-then-read/write must not interleave with a user dial action.
+    isDialLoading = true; // refuses new user actions while we wait for a running one
+    while (isDialBusy) await sleep(100);
+    isDialBusy = isDialLoading = true;
+    try {
+      for (const targetIdx of [0, 1, 2, 3, 4, 5]) {
+        try {
+          state.lastCupTargetIdx = targetIdx;
+          const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
+          log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)}`, 'tx');
+          await writeBleCharacteristic(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
+          await sleep(120);
+          const volBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
+          if (volBytes && volBytes.length >= 2) {
+            const vol = ((volBytes[0] & 0xFF) << 8) | (volBytes[1] & 0xFF);
+            applyMachineCupTargetVolume(targetIdx, vol);
+            log(`[06aa3a24 Dial ${targetIdx}] ${vol} ml (${bytesToHex(volBytes)})`, 'rx');
+          } else {
+            log(`[06aa3a24 Dial ${targetIdx}] Empty/short response (${volBytes ? volBytes.length : 0}B)`, 'warn');
+          }
+        } catch (err) {
+          log(`Initial dial ${targetIdx} read failed: ${err.message}`, 'warn');
         }
-      } catch (err) {
-        log(`Initial dial ${targetIdx} read failed: ${err.message}`, 'warn');
       }
+      state.lastCupTargetIdx = null;
+    } finally {
+      isDialBusy = isDialLoading = false;
     }
-    state.lastCupTargetIdx = null;
   } else {
     log('Rotary dial characteristics (3a14/3a24) not available on this GATT connection.', 'warn');
   }
@@ -2023,11 +2031,16 @@ function parseCupVolumeMl(bytes) {
 }
 
 let isDialBusy = false;
+let isDialLoading = false;
 let isWritingDial = false;
 
 async function readDialCupSize() {
   if (!state.isConnected) {
     showToast('Please connect to the machine first!');
+    return;
+  }
+  if (isDialLoading) {
+    showToast('Dial sizes are still loading. Try again in a moment.');
     return;
   }
   if (isDialBusy) return;
@@ -2057,6 +2070,10 @@ async function readDialCupSize() {
 async function writeDialCupSize() {
   if (!state.isConnected) {
     showToast('Please connect to the machine first!');
+    return;
+  }
+  if (isDialLoading) {
+    showToast('Dial sizes are still loading. Try again in a moment.');
     return;
   }
   if (isDialBusy) return;
