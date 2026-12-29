@@ -7,6 +7,7 @@ import {
 } from '../../core/drinks.js';
 import { bindReorder } from '../reorder.js';
 import { icon } from '../icons.js';
+import { describeStatus } from '../status.js';
 import { h } from '../dom.js';
 
 const RANGE = { coffee: [15, 130], water: [25, 300] };
@@ -216,11 +217,21 @@ function brewSheet(ctx) {
   const progress = h('m3e-linear-progress-indicator', { class: 'brew-progress', max: 100, 'aria-label': 'Brew progress' });
   const timer = h('div', { class: 'soak-timer', role: 'timer' });
   const clamp = h('p', { class: 'hint' });
-  const soak = h('div', { class: 'brew-soak', hidden: true }, timer, clamp,
+  const soak = h('div', { class: 'brew-soak', hidden: true }, timer,
     h('div', { class: 'brew-actions' },
       h('m3e-button', { class: 'soak-start', variant: 'outlined', onclick: () => ctx.brew.startSoakTimer() }, 'Tank lifted: start timer'),
-      h('m3e-button', { class: 'soak-resume', variant: 'filled', onclick: () => ctx.brew.resume() }, 'Resume extraction now')));
-  sheet.body.append(detail, progress, soak);
+      h('m3e-button', { class: 'soak-resume', variant: 'filled', onclick: () => ctx.brew.resume() }, 'Resume extraction now')),
+    clamp);
+  // The sheet covers the app bar and the LED banner, so faults are repeated here.
+  const fault = h('p', { class: 'brew-fault', role: 'alert', hidden: true });
+  // Faults and the soak buttons come first: on a short screen the rest scrolls, or sits under a snackbar.
+  sheet.body.append(fault, soak, detail, progress);
+  const showFault = () => {
+    const { health, summary } = describeStatus(ctx.state);
+    fault.hidden = health !== 'error';
+    setText(fault, summary);
+  };
+  ctx.on('value', showFault);
   // In the header: always in view on a short screen, and clear of the snackbar.
   sheet.heading.after(h('m3e-button', { class: 'brew-stop danger', variant: 'filled', onclick: () => ctx.brew.stop() }, 'Stop brew'));
 
@@ -238,7 +249,10 @@ function brewSheet(ctx) {
       : `Firmware LONG_BREW_TIMEOUT window remaining: ${formatMmSs(view.clampSec)}`);
     if (view.open === shown) return;
     shown = view.open;
-    if (shown) sheet.open();
+    if (shown) {
+      showFault();
+      sheet.open();
+    }
     else sheet.close();
   });
 }

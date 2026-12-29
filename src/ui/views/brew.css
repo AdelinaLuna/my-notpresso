@@ -1,4 +1,5 @@
 /* brew view styles. */
+[data-view="brew"] { display: flex; flex-direction: column; gap: 16px; }
 .presets { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: start; }
 @media (min-width: 600px) { .presets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .preset, .preset [slot="content"] { display: block; min-width: 0; }
@@ -53,9 +54,12 @@
 .brew-stop { flex: none; }
 #sheet-brew .sheet-body { align-items: stretch; gap: 12px; }
 .brew-detail { min-height: 2.5em; }
+.brew-fault { color: var(--md-sys-color-error); font-weight: 500; }
 .brew-soak { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .soak-timer { font-size: 2.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .brew-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* A snackbar at its usual height would lie on the sheet's buttons. */
+body:has(#sheet-brew[open]) m3e-snackbar { --m3e-snackbar-margin: calc(4px + env(safe-area-inset-bottom, 0px)); }
 @media (max-height: 500px) {
   #sheet-brew .sheet-body { gap: 4px; }
   #sheet-brew .sheet-header h2 { font-size: 1rem; }

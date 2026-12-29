@@ -274,3 +274,38 @@ test('favorites reorder from the keyboard too', async ({ page }) => {
   await expect.poll(second).toBe('Water Lungo Extra Hot');
   await expect(page.locator('.favorite').nth(1).locator('.drag-handle')).toBeFocused();
 });
+
+const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test('the favorites heading has room above it', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  await openApp(page);
+  const card = await page.locator('.preset').last().boundingBox();
+  const head = await page.locator('.favorites-section .section-head').boundingBox();
+  expect(head.y - (card.y + card.height)).toBeGreaterThanOrEqual(8);
+});
+
+test('the soak sheet shows faults, and its buttons stay clear of the snackbar', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await ui.brewFavorite('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.expectSoakVisible();
+  const fault = page.locator('#sheet-brew .brew-fault');
+  await expect(fault).toBeHidden();
+
+  await machine.pushStatus({ state: 4, tankEmpty: true, binFull: true });
+  await ui.expectToast('Water pause detected! Starting soak timer.');
+  await expect(fault).toHaveText('Brewing (Water Empty, Bin Full)');
+  await expect(fault).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(500); // sheet and snackbar finish moving
+  const snackbar = await page.locator('m3e-snackbar').last().boundingBox();
+  for (const selector of ['.brew-stop', '.soak-start', '.soak-resume']) {
+    const button = page.locator(`#sheet-brew ${selector}`);
+    await expect(button, selector).toBeInViewport({ ratio: 1 });
+    expect(overlaps(snackbar, await button.boundingBox()), `${selector} under the snackbar`).toBe(false);
+  }
+
+  await machine.pushStatus({ state: 4 });
+  await expect(fault).toBeHidden();
+});
