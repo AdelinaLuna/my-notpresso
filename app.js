@@ -2045,7 +2045,6 @@ async function readDialCupSize() {
   }
   if (isDialBusy) return;
   isDialBusy = true;
-  isWritingDial = true;
   const targetIdx = parseInt(el.selectCupTarget.value, 10);
   state.lastCupTargetIdx = targetIdx;
   const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);

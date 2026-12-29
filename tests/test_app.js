@@ -2340,6 +2340,26 @@ for (const [name, breakIt] of Object.entries({
   });
 }
 
+test('Dial safety: Read from Machine shows the machine value and later notifications still apply', async () => {
+  const rig = dialRig();
+  rig.slots[4] = 180;
+  rig.pick(4, 125);
+  await rig.h.ctx.readDialCupSize();
+  assert.equal(rig.el.valCupTargetMl.textContent, '180 ml');
+  assert.equal(rig.el.inputCupVolume.value, '180');
+  rig.h.ctx.handleRawCharacteristicBytes(rig.uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 0x96]));
+  assert.equal(rig.el.valCupTargetMl.textContent, '150 ml');
+});
+
+test('Dial safety: notifications still apply after Read from Machine fails', async () => {
+  const rig = dialRig();
+  rig.h.ctx.writeBleCharacteristic = async () => { throw new Error('GATT write failed'); };
+  rig.pick(4, 125);
+  await rig.h.ctx.readDialCupSize();
+  rig.h.ctx.handleRawCharacteristicBytes(rig.uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 0x96]));
+  assert.equal(rig.el.valCupTargetMl.textContent, '150 ml');
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
