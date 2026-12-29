@@ -2000,10 +2000,25 @@ test('Stop safety: Stop with a failing abort write still cancels Stage 2 and clo
   rig.sliderRequired();
   rig.failWrite = hex => hex === ABORT_HEX;
   await rig.h.ctx.emergencyStop();
+  assert.equal(rig.el.toast.textContent, 'Stop failed');
   await rig.fire(600);
   assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
   await rig.slider(0x00, 0x02);
   assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
+});
+
+test('Final review: a failed Stop while pouring says so and keeps Stop on screen', async () => {
+  for (const start of [startSplit, splitThroughStage2, rig => rig.h.ctx.brewPreset('Espresso', 1, 0)]) {
+    const rig = brewRig();
+    await start(rig);
+    rig.failWrite = hex => hex === ABORT_HEX;
+    await rig.h.ctx.emergencyStop();
+    assert.equal(rig.el.toast.textContent, 'Stop failed');
+    await rig.flush();
+    assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
+    assert.equal(rig.el.btnStopBrew.classList.contains('hidden'), false);
+    assert.equal(rig.state.isBrewing, true);
+  }
 });
 
 // The four flows that sit in the 250 ms recipe-to-brew gap, plus the top-up.
