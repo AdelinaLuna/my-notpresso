@@ -228,6 +228,7 @@ export function createBrew(deps) {
 
       const execPayload = buildProgrammedBrewPayload(0x07, tempCode, 0);
       log(`writeBrewWithTemperatureNow (0x07, ${getTempLabel(tempCode)}): ${bytesToHex(execPayload)}`, 'tx');
+      if (state.pendingStage2Split) state.pendingStage2Split.brewSent = true; // from here a failed Stop may still be pouring
       await write(BLE_UUIDS.CHAR_COMMAND, execPayload);
     } catch (err) {
       if (live()) throw err;
@@ -294,6 +295,7 @@ export function createBrew(deps) {
   async function launchStage2(wf, withSettleDelay = false) {
     wf.stage = 2;
     wf.stage2Triggered = true;
+    wf.brewSent = false;
     const s2 = wf.stage2;
     setWorkflow(null);
     state.pendingStage2Split = wf;
@@ -572,7 +574,9 @@ export function createBrew(deps) {
     epoch += 1;
     const stoppingRinse = rinse.running; // stays true after a failed Stop, until one gets through
     setWorkflow(null);
-    const waitingForSlider = !!state.pendingStage2Split?.awaitingSliderCycle;
+    const pending = state.pendingStage2Split;
+    // Nothing pours while stage 2 waits for the slider or has not sent its brew yet.
+    const nothingPouring = !!pending && (!!pending.awaitingSliderCycle || !pending.brewSent);
     state.pendingStage2Split = null;
 
     const stopPayload = new Uint8Array([0x03, 0x06, 0x01, 0x02]);
@@ -587,7 +591,7 @@ export function createBrew(deps) {
     } catch (err) {
       log(`Cancel error: ${err.message}`, 'err');
       toast(state.isConnected ? `Stop failed: ${err.message}` : 'Please connect to the machine first!');
-      if (waitingForSlider) finish({ immediate: true }); // nothing is pouring; otherwise keep Stop on screen
+      if (nothingPouring) finish({ immediate: true }); // otherwise keep Stop on screen
       // `running` keeps Stop rinse enabled. A disconnect has already reset the card.
       if (stoppingRinse && rinse.running) {
         setRinse('Stop failed', 'Stop did not reach the machine. The current shot may still be pouring; no further shots will be sent. Tap Stop rinse again.', true);

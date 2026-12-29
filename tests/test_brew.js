@@ -652,6 +652,46 @@ export default function register(test, createAppHarness) {
     assert.equal(waiting.open(), false);
   });
 
+  test('Fix: a failed Stop just as stage 2 launches closes the sheet, since no brew was sent', async () => {
+    const r = rig();
+    r.state.machineState = 2;
+    await split(r); // stage 1 is 40 ml coffee: 15 s estimate
+    const release = hold(r, 350); // the gap before stage 2 is sent
+    await pourStage1(r);
+    await r.elapse(16); // stage 1 ran past its estimate, so the brew timer finishes inside the gap
+    r.fail = true;
+    await stop(r);
+    assert.equal(r.toast(), 'Stop failed: boom');
+    assert.equal(r.open(), false);
+    r.fail = false;
+    r.trace.length = 0;
+    await release();
+    assert.deepEqual(r.writes(), []);
+  });
+
+  test('Fix: a failed Stop while the stage 2 brew write is on its way keeps the sheet and its Stop', async () => {
+    const r = rig();
+    await split(r);
+    const release = hold(r, 250); // the gap between stage 2's recipe and brew
+    await pourStage1(r);
+    const write = r.h.ctx.writeBleCharacteristic;
+    let landed;
+    r.h.ctx.writeBleCharacteristic = async (uuid, bytes) => {
+      if (r.h.ctx.bytesToHexNoSpaces(bytes).startsWith('030507')) await new Promise((ok) => { landed = ok; });
+      return write(uuid, bytes);
+    };
+    await release(); // stage 2's brew write goes out and waits
+    r.fail = true;
+    await stop(r);
+    assert.equal(r.toast(), 'Stop failed: boom');
+    assert.equal(r.open(), true);
+    r.fail = false;
+    landed(); // the machine may already be pouring
+    await r.settle();
+    await stop(r);
+    assert.equal(r.open(), false);
+  });
+
   test('Fix: a rinse Stop that cannot be sent does not claim Stopped, and Stop rinse stays usable', async () => {
     for (const press of [(r) => r.h.ctx.stopSystemRinseWorkflow(), stop]) { // the rinse card's Stop, the sheet's
       const r = rig();
