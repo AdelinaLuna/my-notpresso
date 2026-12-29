@@ -1,5 +1,8 @@
 name: Test & Deploy Pages
 
+# Pushing ui-rework does not redeploy /next/ (the github-pages environment allows only main).
+# To redeploy both after a ui-rework change, run: gh workflow run pages.yml --ref main
+
 on:
   push:
     branches: [main]
@@ -8,8 +11,12 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
+# Main pushes and manual runs share one group: one runs, one waits, and a newer waiting run
+# replaces an older one, so an older run never deploys after a newer one. Other runs never wait.
+concurrency:
+  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   # Stages the commit under test at _site. A push or manual run on main also stages ui-rework at /next/ for deploy.
@@ -84,14 +91,14 @@ jobs:
           npx playwright test
 
   # Only a push or manual run on main publishes. Other branches and pull requests stop after test.
-  # Own concurrency group so ui-rework and PR runs never cancel or replace a pending deploy.
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [build, test]
     runs-on: ubuntu-latest
-    concurrency:
-      group: pages-deploy
-      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
