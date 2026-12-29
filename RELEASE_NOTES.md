@@ -9,6 +9,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 High-level user benefits across meaningful releases (newest first):
 
 - **`v1.0.0`** — A new **Material UI** with four tabs (Brew, Craft, Saved, Machine), Auto, Light and Dark themes, temperature picks that read **Warm ~80°C / Hot ~85°C / Max ~90°C** where they fit, and optional drink icons with a brew animation. Saved recipes, dial sizes and the auth key are kept, and the Classic UI stays one tap away in Settings.
+- **`v0.15.1`** — Try the new **Material UI** beside this app: **Settings → Switch to Material UI**. This app stays as it is; both use the same saved recipes, dial sizes and auth key. Each keeps its own offline copy.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.15`** — The M3 component test page (`/m3e-test.html`) shows nav bar icons, keeps its theme and slider value across reloads, closes its bottom sheet on Android Back, keeps the sheet's last item above the bottom toolbar, and fits its nav bar on 360px and 412px screens (the page no longer scrolls sideways).
 - **`v0.14.14`** — Force-refresh (logo hold) and Service Worker updates no longer wipe the offline cache or registration of the upcoming `/next/` UI.
@@ -48,6 +49,11 @@ High-level user benefits across meaningful releases (newest first):
 - **Fixes**: A Stop that fails as stage 2 launches closes the brew sheet; offline descale preparation names the water hardness picked on Machine; Classic and Material UI link to each other.
 - **`sw.js`, `manifest.json`**: The shell and the manual are precached for offline use.
 - **Verification**: Node byte tests, Python tests and Playwright on phone and cover-screen sizes, against a fake machine.
+
+### `v0.15.1` — `2026-12-30`
+- **`sw.js`, `app.js` (offline cache)**: The service worker and the logo-hold update leave the `/next/` offline cache and registration alone, and `/next/` requests pass through.
+- **`index.html`**: Settings links to the Material UI at `./next/`.
+- **`.github/workflows/pages.yml`**: Pages publishes `main` at `/` and `ui-rework` at `/next/`, only after both pass their tests. Main runs deploy in order, and only the deploy job can publish. After a `ui-rework` change, run `gh workflow run pages.yml --ref main`.
 
 ### `v0.15.0` — `2026-12-29`
 - **`src/core/brew.js`, `app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.

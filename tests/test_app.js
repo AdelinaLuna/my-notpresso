@@ -1003,31 +1003,41 @@ test('Feature [#33]: M3 Settings links back to Classic (../ under /next/) and M3
   const settings = fs.readFileSync(path.join(ROOT_DIR, 'src/ui/views/settings.js'), 'utf8');
   assert.match(settings, /href: location\.pathname\.includes\('\/next\/'\) \? '\.\.\/' : '\.\/classic\.html' \}, 'Switch to Classic UI'/);
   assert.match(fs.readFileSync(path.join(ROOT_DIR, 'src/ui/theme.js'), 'utf8'), /PREFS_KEY = 'notpresso_m3_prefs'/);
+  assert.equal(INDEX_HTML.includes('Switch to Material UI'), false, 'the Classic-only Material UI link does not leak into /next/');
   const h = createAppHarness();
   assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
 });
 
-test('Feature [#33]: pages.yml tests the triggering commit, publishes only from main push, scopes deploy concurrency', () => {
+test('Feature [#33]: pages.yml tests main and ui-rework pushes, queues main deploys, grants pages write only to the deploy job', () => {
   const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
-  const mainPush = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'";
-  const [head, deploy] = wf.split(/\n  deploy:\n/);
+  const mainRun = "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
+  const [head, jobs] = wf.split(/\njobs:\n/);
+  const [beforeDeploy, deploy] = jobs.split(/\n  deploy:\n/);
   assert.ok(deploy, 'deploy job exists');
-  assert.ok(deploy.includes(mainPush), 'deploy runs only on push to main');
-  assert.match(deploy, /concurrency:\n\s+group: pages-deploy\n\s+cancel-in-progress: false/, 'deploy has its own non-cancelling group');
-  assert.equal(/^concurrency:/m.test(head), false, 'no workflow-wide concurrency group that other runs share');
-  assert.equal(/upload-pages-artifact|deploy-pages/.test(head), false, 'only the deploy job publishes');
-  assert.ok(head.includes('branches: [main, ui-rework]'));
-  assert.ok(head.includes('ref: ${{ github.sha }}'), 'build stages the triggering commit');
+  // Triggers: ui-rework is tested on push but never deployed.
+  assert.ok(head.includes('branches: [main, ui-rework]'), 'pushes to main and ui-rework run the tests');
+  assert.ok(deploy.includes(`if: ${mainRun}`), 'deploy runs only for a main push or manual run');
+  assert.equal(/upload-pages-artifact|deploy-pages/.test(beforeDeploy), false, 'only the deploy job publishes');
+  // Permissions: top level reads only; only the deploy job grants pages and id-token write.
+  assert.ok(head.includes('\npermissions:\n  contents: read\n\n'), 'top level grants contents read only');
+  assert.equal(/pages: write|id-token: write/.test(head + beforeDeploy), false, 'build and test grant no pages or id-token write');
+  assert.ok(deploy.includes('    permissions:\n      contents: read\n      pages: write\n      id-token: write\n'), 'deploy job alone grants pages and id-token write');
+  // Queue: main runs share one group; ui-rework and pull request runs never wait.
+  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue, other runs get their own group');
+  assert.equal(deploy.includes('concurrency:'), false, 'deploy has no job-level concurrency group');
+  // Build stages the triggering commit; main is never hard-coded as a checkout ref.
+  assert.ok(beforeDeploy.includes('ref: ${{ github.sha }}'), 'build stages the triggering commit');
   assert.equal(/ref: main\b/.test(wf), false, 'main is never hard-coded as a checkout ref');
-  // Every step that touches the M3 tree at /next/ is gated to push to main.
+  // Every step that touches the M3 tree at /next/ runs only for a main push or manual run.
   const nextSteps = wf.split(/\n      - /).filter(b => /ref: ui-rework|working-directory: _site\/next|path: _site\/next/.test(b));
   assert.equal(nextSteps.length, 4, 'M3 checkout, JS, Python and Playwright steps exist');
-  for (const step of nextSteps) assert.ok(step.includes(mainPush), `M3 step is gated to main push: ${step.split('\n')[0]}`);
+  for (const step of nextSteps) assert.ok(step.includes(`if: ${mainRun}`), `M3 step is gated to main: ${step.split('\n')[0]}`);
+  // Each suite runs on the commit under test; Playwright only where its tree has tests/e2e (ui-rework).
   assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'JS suite runs on the commit under test');
   assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Python suite runs on the commit under test');
   assert.match(wf, /working-directory: _site\/next\n\s+run: python3 tests\/test_python\.py/, 'M3 Python suite runs at /next/');
   assert.match(wf, /working-directory: _site\/next\n\s+run: node tests\/test_app\.js/, 'M3 JS suite runs at /next/');
-  assert.match(wf, /working-directory: _site\/tests\/e2e\n\s+run: npx playwright test/, 'Playwright runs on the commit under test');
+  assert.match(wf, /if: hashFiles\('_site\/tests\/e2e\/package-lock\.json'\) != ''\n\s+working-directory: _site\/tests\/e2e\n\s+run: npx playwright test\n/, 'Playwright runs on the commit under test only where tests/e2e exists');
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
