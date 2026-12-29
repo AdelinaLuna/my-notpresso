@@ -3128,7 +3128,7 @@ function saveCurrentBloomRecipe() {
 }
 
 function restoreCuratedFavorites() {
-  if (confirm('Restore the official Nespresso app favorites + multi-stage cycles to your library?')) {
+  if (confirm('Restore the official Nespresso app favorites + multi-stage cycles to your library? This replaces the whole library: your own saved recipes will be deleted.')) {
     state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
     state.recipeTempOverrides = {};
     persistSavedRecipes();
