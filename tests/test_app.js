@@ -2300,7 +2300,7 @@ test('Feature [#41]: rename, delete and restore keep the saved-data shape', asyn
   const { renameRecipe, deleteRecipe, restoreCuratedRecipes } = await load('drinks.js');
   const { DEFAULT_FAVORITE_RECIPES } = await load('store.js');
   const curated = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
-  const state = { savedRecipes: JSON.parse(JSON.stringify(curated)), recipeTempOverrides: { [curated[0].id]: 1, [curated[1].id]: 0 } };
+  const state = { savedRecipes: JSON.parse(JSON.stringify(curated)), recipeTempOverrides: { [curated[0].id]: 1, [curated[1].id]: 0 }, editingRecipeId: curated[0].id };
 
   assert.equal(renameRecipe(state, 0, '   '), null, 'an empty name is refused');
   assert.equal(renameRecipe(state, 99, 'Nope'), null);
@@ -2315,6 +2315,7 @@ test('Feature [#41]: rename, delete and restore keep the saved-data shape', asyn
   restoreCuratedRecipes(state);
   assert.deepEqual(state.savedRecipes, curated);
   assert.deepEqual(state.recipeTempOverrides, {});
+  assert.equal(state.editingRecipeId, null, 'an update must not overwrite a restored recipe');
   state.savedRecipes[0].name = 'changed';
   assert.equal(DEFAULT_FAVORITE_RECIPES[0].name, curated[0].name, 'the library is a copy');
 });

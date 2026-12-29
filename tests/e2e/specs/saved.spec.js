@@ -111,6 +111,19 @@ test('restoring the curated favorites replaces the library only after confirmati
   expect(await stored(page)).toEqual(curated);
 });
 
+test('a cycle saved after restoring favorites does not overwrite a restored recipe', async ({ page }) => {
+  const { ui } = await openLibrary(page);
+  const curated = await stored(page);
+  await ui.editLibraryItem('Pre-Infusion Bloom Espresso (15ml → 10s → 30ml)');
+  await ui.goTab('saved');
+  await ui.restoreCurated();
+  await ui.expectToast('Restored Nespresso app favorites!');
+  await ui.goTab('bloom');
+  await ui.saveCycle('bloom', 'Mine');
+  await ui.expectToast('Saved "Mine"');
+  expect((await stored(page)).slice(1)).toEqual(curated);
+});
+
 test('library reorders by dragging the handle, and the order is saved', async ({ page }) => {
   const { ui } = await openLibrary(page);
   await ui.dragLibraryAbove('Water Lazy Hot Pots', 'Water Lungo Extra Hot');

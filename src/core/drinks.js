@@ -155,6 +155,7 @@ export function deleteRecipe(state, idx) {
 export function restoreCuratedRecipes(state) {
   state.savedRecipes = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
   state.recipeTempOverrides = {};
+  state.editingRecipeId = null; // restored ids are fixed: an Update must not overwrite one
 }
 
 export function recipeTotalMl(recipe) {

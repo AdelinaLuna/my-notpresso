@@ -51,6 +51,7 @@ export function mount(root, ctx) {
     });
     if (!ok) return;
     restoreCuratedRecipes(state);
+    ctx.emit('new-recipe'); // Craft's cycle cards hold their own loaded ids
     ctx.saveRecipes();
     ctx.snackbar('Restored Nespresso app favorites!');
   }
