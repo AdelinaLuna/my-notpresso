@@ -2164,7 +2164,7 @@ for (const drink of ['2', '7']) {
   });
 }
 
-test('Stop safety: a new start replaces one still in its 250 ms gap', async () => {
+test('Stop safety: a start in the 250 ms gap of another sends nothing', async () => {
   const rig = brewRig();
   const first = GAP_STARTS.custom(rig.h.ctx);
   await rig.flush();
@@ -2172,7 +2172,7 @@ test('Stop safety: a new start replaces one still in its 250 ms gap', async () =
   await rig.fire(250);
   await first;
   assert.deepEqual(rig.txs.map(t => t.slice(0, 6)), ['011008', '030507']);
-  assert.equal(rig.el.brewModalTitle.textContent, 'Brewing Espresso');
+  assert.match(rig.el.brewModalTitle.textContent, /Brewing Custom/);
 });
 
 const NEW_STARTS = {
@@ -2220,15 +2220,15 @@ const SUPERSEDERS = {
 
 for (const first of ['split', 'water-pause', 'bloom']) {
   for (const [second, supersede] of Object.entries(SUPERSEDERS)) {
-    test(`Stop safety: ${second} inside the ${first} gap leaves nothing of that run behind`, async () => {
+    test(`Stop safety: ${second} after a ${first} start leaves nothing of that run behind`, async () => {
       const rig = brewRig();
       rig.el.selectScheduleDrink.value = '2';
       rig.el.selectScheduleDelay.value = '600';
       const a = GAP_STARTS[first](rig.h.ctx);
-      await rig.flush();
-      const b = supersede(rig.h.ctx);
       await rig.fire(250);
       await a;
+      const b = supersede(rig.h.ctx);
+      await rig.drain();
       await b;
       const expected = rig.txs.slice();
       await laterBrewFinishes(rig);
@@ -2392,6 +2392,93 @@ for (const [drink, hex] of [['espresso', '03050704000000000001'], ['americano', 
     assert.deepEqual(rig.txs, [hex]);
   });
 }
+
+// =========================================================================
+// SUITE 6: Remaining live-app bugs
+// =========================================================================
+
+// Brew/schedule writes (03 05) stay pending until released.
+function holdBrews(rig) {
+  const held = [];
+  rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+    rig.txs.push(rig.h.ctx.bytesToHexNoSpaces(bytes));
+    if (bytes[0] !== 0x03 || bytes[1] !== 0x05) return Promise.resolve();
+    return new Promise((resolve, reject) => held.push({ resolve, reject }));
+  };
+  return held;
+}
+const brews = rig => rig.txs.filter(t => t.startsWith('0305')).length;
+
+const USER_STARTS = {
+  ...GAP_STARTS,
+  espresso: c => c.brewPreset('Espresso', 1, 0),
+  rinse: c => c.startSystemRinseWorkflow(),
+  schedule: c => c.scheduleHardwareBrew()
+};
+
+for (const [name, start] of Object.entries(USER_STARTS)) {
+  test(`Live bugs: a double tap sends one ${name} brew, and the next tap works`, async () => {
+    const rig = brewRig();
+    rig.el.selectScheduleDrink.value = '7';
+    rig.el.selectScheduleDelay.value = '600';
+    const held = holdBrews(rig);
+    const a = start(rig.h.ctx);
+    await rig.flush();
+    const b = start(rig.h.ctx); // recipe gap, or the brew write itself
+    await rig.drain();
+    const c = start(rig.h.ctx); // brew write still pending
+    await rig.drain();
+    assert.equal(brews(rig), 1);
+    const sent = rig.txs.length;
+    assert.ok(sent <= 2);
+    held[0].resolve();
+    await Promise.all([a, b, c]);
+    const d = start(rig.h.ctx);
+    await rig.drain();
+    assert.equal(brews(rig), 2);
+    held[1].resolve();
+    await d;
+  });
+}
+
+test('Live bugs: a start right after Stop works, and the old write settling late does not unlock it', async () => {
+  const rig = brewRig();
+  const held = holdBrews(rig);
+  const a = rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  await rig.h.ctx.emergencyStop();
+  const b = rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.flush();
+  assert.equal(brews(rig), 2);
+  held[0].resolve();
+  await a;
+  const c = rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  assert.equal(brews(rig), 2);
+  held[1].resolve();
+  await Promise.all([b, c]);
+});
+
+test('Live bugs: a brew write that never settles does not block brewing after a disconnect', async () => {
+  const rig = brewRig();
+  holdBrews(rig);
+  rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.flush();
+  rig.h.ctx.onDisconnected();
+  rig.state.isConnected = true;
+  rig.state.characteristics.set(rig.uuids.CHAR_COMMAND, {});
+  rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.flush();
+  assert.deepEqual(rig.txs, ['03050704000000000001', '03050704000000000002']);
+});
+
+test('Live bugs: a failed start does not block the next one', async () => {
+  const rig = brewRig();
+  rig.failWrite = () => true;
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  assert.equal(rig.txs.length, 2);
+});
 
 // Execute all tests sequentially
 let passed = 0;
