@@ -260,3 +260,19 @@ test.describe('offline', () => {
     expect(errors).toEqual([]);
   });
 });
+
+test("a sheet's last item, scrolled to the end, clears a 56px browser toolbar", async ({ page }) => {
+  await openApp(page);
+  await page.locator('#btnSettings').click();
+  await isOpen(settingsSheet(page), true);
+  // How far the last item ends above the viewport's bottom edge, once the sheet has slid up.
+  const clearance = () => settingsSheet(page).evaluate(async (sheet) => {
+    await Promise.allSettled(sheet.getAnimations({ subtree: true }).map((a) => a.finished));
+    const last = sheet.querySelector('.sheet-body > :last-child');
+    last.scrollIntoView({ block: 'end' });
+    // Short screens scroll the body: go all the way, past its padding.
+    sheet.shadowRoot.querySelector('.body').scrollTop = 1e6;
+    return window.innerHeight - last.getBoundingClientRect().bottom;
+  });
+  await expect.poll(clearance).toBeGreaterThanOrEqual(56);
+});
