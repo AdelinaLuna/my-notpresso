@@ -20,7 +20,7 @@ export function recipeList(ctx, { itemClass, empty, detail, side, actions = () =
 
   function card(recipe, idx) {
     const desc = h('span', { class: 'fav-desc' });
-    const options = [...tempOptions()];
+    const options = [...tempOptions({ words: true })];
     if (recipe.splitTemp) options.push(['split', 'Split', 'Saved split temperature']);
     const group = segments(`${recipe.name} temperature`, options, (value) => {
       state.recipeTempOverrides[getRecipeTempKey(recipe, idx)] = value === 'split' ? 'split' : Number(value);

@@ -316,7 +316,9 @@ test('temperature picks name Warm, Hot and Max with the degrees and never cut th
   const { ui } = await openApp(page);
   const clipped = (segment) => segment.evaluate((el) => {
     const label = el.shadowRoot.querySelector('.label');
-    return label.scrollWidth > label.clientWidth;
+    const words = el.querySelector('.temp-words');
+    const wordsCut = !!words && words.getBoundingClientRect().width > label.getBoundingClientRect().width + 0.01;
+    return wordsCut || label.scrollWidth > label.clientWidth;
   });
   const coffee = page.locator('.craft-stage[data-stage="coffee"] m3e-button-segment');
   const espresso = page.locator('.preset[data-drink="espresso"] m3e-button-segment');
@@ -335,6 +337,20 @@ test('temperature picks name Warm, Hot and Max with the degrees and never cut th
     await expectWords(espresso);
     await ui.goTab('custom');
     await expectWords(coffee);
+  }
+
+  // Saved recipe cards use the same picks in a narrower column: words at 412px, degrees only at 360px, never cut off.
+  await ui.goTab('brew');
+  const cards = page.locator('#tab-brew .fav-actions m3e-segmented-button');
+  for (const [width, first] of [[412, words[0]], [360, '80°C']]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const group of await cards.all()) {
+      await expect(group.locator('m3e-button-segment').first()).toHaveText(first, { useInnerText: true });
+      await expect(group).toHaveAttribute('hide-selection-indicator', '');
+      for (const segment of await group.locator('m3e-button-segment').all()) expect(await clipped(segment)).toBe(false);
+      // The picks stay inside the column the card's text sits in.
+      expect(await group.evaluate((el) => el.scrollWidth - el.parentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }
   }
 
   // Too narrow for the words: degrees only, names keep them. Back at a wider size the words return.

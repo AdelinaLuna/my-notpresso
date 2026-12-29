@@ -81,10 +81,12 @@ m3e-segmented-button:has(.temp-words) {
   --m3e-segmented-button-padding-start: 0.25rem;
   --m3e-segmented-button-padding-end: 0.25rem;
   --m3e-segmented-button-tracking: 0;
+  min-width: 0; /* never wider than its column, so a squeeze is measurable */
+  max-width: 100%;
 }
 .temp-deg, .degrees-only .temp-words { display: none; }
 .degrees-only .temp-deg { display: inline; }
-m3e-button-segment:has(.temp-words) { text-align: center; }
+m3e-segmented-button:has(.temp-words) m3e-button-segment { text-align: center; }
 @container (min-width: 17rem) {
   .temp-words { display: inline; }
   .temp-deg { display: none; }

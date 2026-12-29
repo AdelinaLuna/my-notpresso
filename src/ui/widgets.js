@@ -19,7 +19,10 @@ const fitWords = new ResizeObserver((entries) => {
   for (const { target } of entries) {
     if (!target.clientWidth) continue; // hidden tab; fires again when shown
     target.classList.remove('degrees-only');
-    const tight = [...target.children].some((segment) => segment.querySelector('.temp-words').offsetWidth > segment.clientWidth - 8);
+    // Exact widths: a fraction of a pixel short already draws an ellipsis. `.label` is m3e's own (vendored, pinned).
+    const width = (element) => element?.getBoundingClientRect().width ?? 0;
+    const tight = [...target.children].some((segment) =>
+      width(segment.querySelector('.temp-words')) > width(segment.shadowRoot.querySelector('.label')) + 0.01);
     target.classList.toggle('degrees-only', tight);
   }
 });
