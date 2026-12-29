@@ -2554,6 +2554,14 @@ test('Live bugs: Cancel timer while disconnected says to connect and writes noth
   assert.deepEqual(rig.txs, []);
 });
 
+test('Live bugs: the restore confirmation says own recipes are deleted', () => {
+  const h = createAppHarness();
+  let asked = '';
+  h.ctx.confirm = (m) => { asked = m; return false; };
+  h.ctx.restoreCuratedFavorites();
+  assert.match(asked, /your own saved recipes will be deleted/);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
