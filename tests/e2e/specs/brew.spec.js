@@ -310,8 +310,8 @@ test('the soak sheet shows faults, and its buttons stay clear of the snackbar', 
   await expect(fault).toBeHidden();
 });
 
-// New UI only: the temperature picks name Warm, Hot and Max only where the selector is wide enough, else degrees.
-test('temperature picks name Warm, Hot and Max where they fit and show degrees where they do not', async ({ page }) => {
+// New UI only: the temperature picks name Warm, Hot and Max with the degrees, down to a 360px screen.
+test('temperature picks name Warm, Hot and Max with the degrees and never cut them off', async ({ page }) => {
   test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
   const { ui } = await openApp(page);
   const clipped = (segment) => segment.evaluate((el) => {
@@ -320,24 +320,34 @@ test('temperature picks name Warm, Hot and Max where they fit and show degrees w
   });
   const coffee = page.locator('.craft-stage[data-stage="coffee"] m3e-button-segment');
   const espresso = page.locator('.preset[data-drink="espresso"] m3e-button-segment');
+  const words = ['Warm ~80°C', 'Hot ~85°C', 'Max ~90°C'];
+  const expectWords = async (segments) => {
+    for (let i = 0; i < 3; i++) {
+      await expect(segments.nth(i)).toHaveText(words[i], { useInnerText: true });
+      expect(await clipped(segments.nth(i))).toBe(false);
+    }
+  };
   await page.locator('.preset[data-drink="espresso"] .preset-toggle').click();
 
-  // Phone (412px) and cover (360px) are too narrow for the words: degrees only, names keep the words.
-  await expect(espresso.nth(0)).toHaveAttribute('aria-label', 'Warm ~80°C');
-  await expect(espresso.nth(0)).toHaveText('80°C', { useInnerText: true });
-  await ui.goTab('custom');
-  await expect(coffee.nth(1)).toHaveText('85°C', { useInnerText: true });
+  for (const width of [360, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    await ui.goTab('brew');
+    await expectWords(espresso);
+    await ui.goTab('custom');
+    await expectWords(coffee);
+  }
 
-  // Wide screens have room for the words, and they are never cut off.
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await ui.goTab('brew'); // innerText of a hidden tab is its textContent, so check each card while its tab shows
-  await expect(espresso.nth(0)).toHaveText('Warm ~80°C', { useInnerText: true });
-  expect(await clipped(espresso.nth(0))).toBe(false);
-  await ui.goTab('custom');
-  for (let i = 0; i < 3; i++) await expect(coffee.nth(i)).toHaveAttribute('aria-label', ['Warm ~80°C', 'Hot ~85°C', 'Max ~90°C'][i]);
-  await expect(coffee.nth(0)).toHaveText('Warm ~80°C', { useInnerText: true });
-  await expect(coffee.nth(2)).toHaveText('Max ~90°C', { useInnerText: true });
-  for (let i = 0; i < 3; i++) expect(await clipped(coffee.nth(i))).toBe(false);
+  // Too narrow for the words: degrees only, names keep them. Back at a wider size the words return.
+  await ui.goTab('brew');
+  await page.setViewportSize({ width: 280, height: 800 });
+  await expect(espresso.nth(0)).toHaveText('80°C', { useInnerText: true });
+  await expect(espresso.nth(0)).toHaveAttribute('aria-label', words[0]);
+  await page.setViewportSize({ width: 412, height: 800 });
+  await expectWords(espresso);
+
+  // It is the measured text that decides, not the screen width: a large font at 412px drops the words too.
+  await page.addStyleTag({ content: 'm3e-segmented-button { --m3e-segmented-button-font-size: 1.5rem; --m3e-segmented-button-height: 3.5rem; }' });
+  await expect(espresso.nth(0)).toHaveText('80°C', { useInnerText: true });
 });
 
 // New UI only: drink icons on show the phase cup and the steam on the brew sheet; reduced motion stops the steam.

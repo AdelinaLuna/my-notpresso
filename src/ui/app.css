@@ -75,10 +75,17 @@ m3e-button.danger {
   --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
 }
 
-/* Temperature picks name "Warm ~80°C" only where the selector is wide enough: 357px fits at 16px, 376px leaves room for other fonts. */
-m3e-segmented-button:has(.temp-words) { container-type: inline-size; }
-.temp-words { display: none; }
-@container (min-width: 23.5rem) {
+/* Temperature picks read "Warm ~80°C", centred: no check mark and little padding (the fill marks the pick).
+   Where the words do not fit, widgets.js adds .degrees-only. */
+m3e-segmented-button:has(.temp-words) {
+  --m3e-segmented-button-padding-start: 0.25rem;
+  --m3e-segmented-button-padding-end: 0.25rem;
+  --m3e-segmented-button-tracking: 0;
+}
+.temp-deg, .degrees-only .temp-words { display: none; }
+.degrees-only .temp-deg { display: inline; }
+m3e-button-segment:has(.temp-words) { text-align: center; }
+@container (min-width: 17rem) {
   .temp-words { display: inline; }
   .temp-deg { display: none; }
 }
