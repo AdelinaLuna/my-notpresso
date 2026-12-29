@@ -533,6 +533,7 @@ export function createBrew(deps) {
   async function stop() {
     const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
     state.activeWorkflow = null;
+    state.pendingStage2Split = null;
     clearInterval(state.soakInterval);
     show({ soak: false });
 

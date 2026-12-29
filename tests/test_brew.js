@@ -337,6 +337,43 @@ export default function register(test, createAppHarness) {
     assert.equal(r.sub(), 'Slider open — close slider to launch Stage 2/2: 160ml Water (Warm ~80°C)');
   });
 
+  // A notification the machine would push.
+  const notify = (r, name, bytes) => r.h.ctx.handleRawCharacteristicBytes(r.h.eval('BLE_UUIDS')[name], new Uint8Array(bytes));
+  const refuse = (r, subCode) => notify(r, 'CHAR_CMD_RESPONSE', [0, 0, 0, 0x24, subCode]);
+  const cycleSlider = async (r) => {
+    notify(r, 'CHAR_SLIDER', [0x00]);
+    notify(r, 'CHAR_SLIDER', [0x02]);
+    await r.settle();
+  };
+  const stop = (r) => r.h.eval('brew.stop()');
+  // Split-temp with stage 1 poured, so stage 2 has been sent (or is on its way).
+  const pourStage1 = async (r) => {
+    await r.status(2, 4);
+    await r.status(4, 2);
+    await r.settle();
+  };
+
+  test('Fix: Stop while stage 2 waits for the slider closes the sheet and sends nothing more', async () => {
+    const r = rig();
+    await split(r);
+    await pourStage1(r);
+    refuse(r, 0x12);
+    r.trace.length = 0;
+    await stop(r);
+    assert.equal(r.open(), false);
+    await cycleSlider(r);
+    assert.deepEqual(r.writes(), ['03060102']);
+  });
+
+  test('Fix: Stop after stage 2 is sent but before Brewing arrives closes the sheet', async () => {
+    const r = rig();
+    await split(r);
+    await pourStage1(r);
+    await stop(r);
+    assert.equal(r.open(), false);
+    assert.equal(r.state.pendingStage2Split, null);
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');
