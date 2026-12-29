@@ -622,6 +622,17 @@ export default function register(test, createAppHarness) {
     assert.equal(failed.toast(), 'Stop failed: boom');
   });
 
+  test('Fix: the closing timer of an immediate finish leaves a new brew and its Stop on screen', async () => {
+    const r = rig();
+    await r.h.ctx.brewPreset('Espresso', 1, 0);
+    const held = [];
+    r.h.ctx.setTimeout = (fn) => { held.push(fn); return 1; };
+    r.h.eval('brew.finish({ immediate: true })');
+    await r.h.ctx.brewPreset('Lungo', 2, 0);
+    held.forEach((fn) => fn());
+    assert.equal(r.open(), true);
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

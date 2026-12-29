@@ -177,7 +177,7 @@ export function createBrew(deps) {
 
     if (immediate || state.activeWorkflow || state.pendingStage2Split || state.errorPresent || state.machineState === 6 || state.machineState === 8) {
       setTimeout(() => {
-        if (!state.activeWorkflow && !state.pendingStage2Split && state.postBrewRemainingSec === 0) {
+        if (!state.activeWorkflow && !state.pendingStage2Split && !state.isBrewing && state.postBrewRemainingSec === 0) {
           dismiss();
         }
       }, 600);
