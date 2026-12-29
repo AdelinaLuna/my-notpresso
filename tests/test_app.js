@@ -2708,6 +2708,30 @@ test('Final review: an update after restoring defaults does not overwrite a rest
   }
 });
 
+test('Final review: Stop during a rinse write does not reopen the modal', async () => {
+  const rig = brewRig();
+  resetBrewUi(rig);
+  const held = holdBrews(rig);
+  const p = rig.h.ctx.startSystemRinseWorkflow();
+  await rig.flush();
+  await rig.h.ctx.emergencyStop();
+  held[0].resolve();
+  await p;
+  assertNoLateUi(rig);
+});
+
+test('Final review: a bloom template tapped after loading a bloom recipe saves a new one', async () => {
+  for (const button of ['btnPresetCleaning', 'btnPresetBloomEsp', 'btnPresetBloomLungo']) {
+    const { h, bloom, before } = loadedPair();
+    h.ctx.editRecipeInCustomTab(bloom);
+    await h.getEl()[button].dispatchEvent('click');
+    h.ctx.saveCurrentBloomRecipe();
+    const after = storedRecipes(h);
+    assert.equal(after.length, before.length + 1);
+    assert.deepEqual(after.find(r => r.id === before[bloom].id), before[bloom]);
+  }
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
