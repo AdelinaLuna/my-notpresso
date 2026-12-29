@@ -55,6 +55,9 @@ export function machine(page) {
       await pick('standbyDelay', seconds);
       await button('Set auto-off').click();
     },
+    async pickWaterHardness(level) {
+      await pick('waterHardness', level);
+    },
     async setWaterHardness(level) {
       await pick('waterHardness', level);
       await button('Set hardness').click();

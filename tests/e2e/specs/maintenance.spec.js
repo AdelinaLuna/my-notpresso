@@ -44,6 +44,24 @@ test('descaling steps can be walked without a connection', async ({ page }) => {
   await ui.expectDescalePrep(/^Offline checklist ready • Configured hardness: Level 3: Hard .*\(1500 cups interval\)/);
 });
 
+test('offline descale prep reports the hardness picked on Machine, before it is saved', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.goTab('machine');
+  await ui.pickWaterHardness(1); // not written: the machine still reports its own level
+  await ui.prepareDescale();
+  await ui.expectDescalePrep(/^Offline checklist ready • Configured hardness: Level 1: Soft .*\(3000 cups interval\)/);
+});
+
+test('connected descale prep reports the level read from the machine, not an unsaved pick', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  await ui.goTab('machine');
+  await machine.set({ hardness: 2 }); // machine-side change the app has not read
+  await ui.pickWaterHardness(1);
+  await ui.prepareDescale();
+  await ui.expectDescalePrep(/^BLE Ready • .* • Level 2: Medium .*\(2000 cups\) • /);
+});
+
 test('descaling preparation clears timers, then the guide follows the machine', async ({ page }) => {
   const { ui, machine } = await openApp(page);
   await ui.connect();

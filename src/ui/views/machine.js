@@ -175,6 +175,7 @@ function settingsCard(ctx, io) {
   const scale = h('p', { class: 'machine-hint' });
   const describe = () => {
     const info = WATER_HARDNESS_INFO[hardness.value];
+    ctx.state.waterHardnessShown = hardness.value; // offline descale text follows the dropdown, as the old app did
     scale.textContent = `${info.label}: descale every ${info.cups} cups.`;
   };
   hardness.element.addEventListener('change', describe);

@@ -57,6 +57,7 @@ export const state = {
   capsuleContainerFull: false,
   descalingNeeded: false,
   waterHardnessLevel: 3,
+  waterHardnessShown: 3, // Machine tab's hardness dropdown: last read or unsaved pick. Offline descale text only, never sent
   sliderOpen: false,
   obstacleDetected: false,
   errorPresent: false,

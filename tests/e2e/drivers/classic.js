@@ -318,6 +318,9 @@ export function classicUi(page, machine) {
       await byId('selectStandbyDelay').selectOption(String(seconds));
       await byId('btnWriteStandby').click();
     },
+    async pickWaterHardness(level) {
+      await byId('selectWaterHardness').selectOption(String(level));
+    },
     async setWaterHardness(level) {
       await byId('selectWaterHardness').selectOption(String(level));
       await byId('btnWriteHardness').click();

@@ -246,7 +246,7 @@ function descaleCard(ctx) {
   async function prepare() {
     change(() => goToDescaleStep(state, 1));
     if (!state.isConnected) {
-      prep.textContent = descaleOfflineText(state.waterHardnessLevel);
+      prep.textContent = descaleOfflineText(state.waterHardnessShown);
       ctx.snackbar('Checklist reset to Step 1 (Connect BLE for live tracking)');
       return;
     }
