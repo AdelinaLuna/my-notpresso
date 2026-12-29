@@ -561,16 +561,16 @@ export function createBrew(deps) {
   }
 
   async function stopRinse() {
-    await stop();
-    setRinse('Stopped', 'System rinse cancelled by user.', false);
+    if (await stop()) setRinse('Stopped', 'System rinse cancelled by user.', false);
   }
 
   // --- Abort, telemetry and disconnect ---
 
+  // True once the machine took the abort.
   async function stop() {
-    if (!connected()) return;
+    if (!connected()) return false;
     epoch += 1;
-    const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
+    const stoppingRinse = rinse.running; // stays true after a failed Stop, until one gets through
     setWorkflow(null);
     const waitingForSlider = !!state.pendingStage2Split?.awaitingSliderCycle;
     state.pendingStage2Split = null;
@@ -581,12 +581,18 @@ export function createBrew(deps) {
       await write(BLE_UUIDS.CHAR_COMMAND, stopPayload);
       finish({ immediate: true });
       onStopped();
-      if (wasRinse) resetRinse();
+      if (stoppingRinse) resetRinse();
       toast('Action cancelled.');
+      return true;
     } catch (err) {
       log(`Cancel error: ${err.message}`, 'err');
       toast(state.isConnected ? `Stop failed: ${err.message}` : 'Please connect to the machine first!');
       if (waitingForSlider) finish({ immediate: true }); // nothing is pouring; otherwise keep Stop on screen
+      // `running` keeps Stop rinse enabled. A disconnect has already reset the card.
+      if (stoppingRinse && rinse.running) {
+        setRinse('Stop failed', 'Stop did not reach the machine. The current shot may still be pouring; no further shots will be sent. Tap Stop rinse again.', true);
+      }
+      return false;
     }
   }
 

@@ -652,6 +652,31 @@ export default function register(test, createAppHarness) {
     assert.equal(waiting.open(), false);
   });
 
+  test('Fix: a rinse Stop that cannot be sent does not claim Stopped, and Stop rinse stays usable', async () => {
+    for (const press of [(r) => r.h.ctx.stopSystemRinseWorkflow(), stop]) { // the rinse card's Stop, the sheet's
+      const r = rig();
+      await r.h.ctx.startSystemRinseWorkflow();
+      r.fail = true;
+      await press(r);
+      assert.equal(r.toast(), 'Stop failed: boom');
+      assert.equal(r.el.badgeRinseStatus.textContent, 'Stop failed');
+      assert.doesNotMatch(r.el.rinseStatusText.textContent, /cancelled/i);
+      assert.equal(r.el.btnStopSystemRinse.disabled, false);
+
+      r.fail = false;
+      r.trace.length = 0;
+      await r.status(2, 4);
+      await r.status(4, 2);
+      assert.deepEqual(r.writes(), [], 'no further shot');
+
+      await r.h.ctx.stopSystemRinseWorkflow();
+      assert.deepEqual(r.writes(), ['03060102']);
+      assert.equal(r.el.badgeRinseStatus.textContent, 'Stopped');
+      assert.equal(r.el.btnStopSystemRinse.disabled, true);
+      assert.equal(r.el.btnStartSystemRinse.disabled, false);
+    }
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');
