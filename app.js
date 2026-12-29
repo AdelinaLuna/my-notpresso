@@ -739,11 +739,10 @@ async function triggerPostBrewTopUp(kind) {
 
   const temp = state.lastBrewTemp ?? 0;
   try {
-    if (kind === 'water') {
-      await brew.single(0, 25, temp, 'coffee-first', `Top-Up: +25 ml Hot Water (${getTempLabel(temp)})`);
-    } else {
-      await brew.single(15, 0, temp, 'coffee-first', `Top-Up: +15 ml Coffee (${getTempLabel(temp)})`);
-    }
+    // brew.start: a top-up is a start like any other (one at a time, replaces the run before it).
+    await brew.start((live) => (kind === 'water'
+      ? brew.single(0, 25, temp, 'coffee-first', `Top-Up: +25 ml Hot Water (${getTempLabel(temp)})`, live)
+      : brew.single(15, 0, temp, 'coffee-first', `Top-Up: +15 ml Coffee (${getTempLabel(temp)})`, live)));
   } catch (err) {
     log(`Top-up error: ${err.message}`, 'err');
     showToast(`Top-up error: ${err.message}`);

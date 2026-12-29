@@ -104,7 +104,7 @@ export function createMachineIo({ state, log, sleep, read, write, toast, onValue
         toast(`Scheduled brew on machine in ${minutes} min!`);
         return `In ${minutes}m`;
       } catch (err) {
-        fail('Schedule error', err, 'Schedule error');
+        if (live()) fail('Schedule error', err, 'Schedule error'); // a cancelled one stays quiet
         return null;
       }
     });
