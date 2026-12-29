@@ -1040,7 +1040,7 @@ test('Structural Contract: UI layout & required IDs intact for overhaul readines
   assert.equal(h.getEl().badgeAppVersion.textContent, `v${ver}`);
   assert.ok(INDEX_HTML.indexOf('id="badgeAppVersion"') < INDEX_HTML.indexOf('</header>'), 'Version badge sits in main header');
   assert.equal(INDEX_HTML.includes(ver), false, 'index.html must not hardcode APP_VERSION');
-  assert.equal(SW_JS.includes(ver), false, 'sw.js must not hardcode APP_VERSION');
+  assert.equal(SW_JS.match(/^\/\/ Release (\S+):/m)?.[1], ver, 'sw.js release line must equal APP_VERSION');
 });
 
 test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forceAppCacheUpdate purges SW and caches', async () => {
