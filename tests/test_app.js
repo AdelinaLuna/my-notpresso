@@ -906,6 +906,11 @@ test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpr
   assert.deepEqual(deletedCaches, ['notpresso-v0.14.12']);
 });
 
+test('Feature [#33]: Settings links to ./next/ as "Switch to Material UI", in the button stack', () => {
+  const settings = INDEX_HTML.split('<div id="settingsModal"')[1].split('<!-- Rename Recipe Modal -->')[0];
+  assert.match(settings, /<div class="btn-stack">[\s\S]*<a class="btn btn-outline" href="\.\/next\/" style="text-decoration: none;">Switch to Material UI<\/a>[\s\S]*<\/div>/);
+});
+
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
   const h = createAppHarness();
   assert.equal(h.getState().waterHardnessLevel, 3);
