@@ -551,8 +551,10 @@ function handleRawCharacteristicBytes(uuid, bytes) {
     const targetIdx = dialIo.valueSlot(vol, parseInt(el.selectCupTarget.value, 10));
     if (targetIdx !== null) {
       applyMachineCupTargetVolume(targetIdx, vol);
-      el.inputCupVolume.value = vol;
-      el.valCupTargetMl.textContent = `${vol} ml`;
+      if (parseInt(el.selectCupTarget.value, 10) === targetIdx) { // the dropdown may have moved since
+        el.inputCupVolume.value = vol;
+        el.valCupTargetMl.textContent = `${vol} ml`;
+      }
       showToast(`Dial volume read: ${vol} ml`);
     }
 

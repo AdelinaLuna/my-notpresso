@@ -53,7 +53,7 @@ export function applyDialProfile({ state, profile, slotIdx, apply, storage, log,
 
 // deps: state, log(msg, type), sleep(ms), read(uuid), write(uuid, bytes), onValue(uuid, bytes) for a read result.
 export function createDialIo({ state, log, sleep, read, write, onValue }) {
-  let busy = false;    // one dial operation at a time
+  // state.dialBusy: one dial operation at a time, the connect readout's walk included (session.js).
   let writing = false; // a save is verifying: its values must not move the slider
 
   const targetBytes = (slotIdx) => new Uint8Array([(slotIdx >> 8) & 0xFF, slotIdx & 0xFF]);
@@ -77,8 +77,8 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
   /** Selects the slot and hands its size to onValue. Does nothing while another operation runs; throws during the initial reads. */
   async function readSlot(targetIdx) {
     refuseDuringInitialReads();
-    if (busy) return;
-    busy = true;
+    if (state.dialBusy) return;
+    state.dialBusy = true;
     state.lastCupTargetIdx = targetIdx;
     const targetPayload = targetBytes(targetIdx);
     try {
@@ -91,19 +91,21 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
       const volBytes = await read(BLE_UUIDS.CHAR_CUP_VOLUME);
       log(`[DEBUG-cup] Read 06aa3a24 took ${Date.now() - t1}ms`, 'info');
       if (volBytes) onValue(BLE_UUIDS.CHAR_CUP_VOLUME, volBytes);
+      const vol = parseCupVolumeMl(volBytes);
+      if (vol === null || vol < 10 || vol > 500) throw new Error('Machine returned no usable dial size.');
     } catch (err) {
       log(`Cup size read error: ${err.message}`, 'err');
       throw err;
     } finally {
-      busy = false;
+      state.dialBusy = false;
     }
   }
 
   /** Programs the slot and reads it back twice. Returns { finalVol (null if unread), message }, or null while another operation runs. */
   async function writeSlot(targetIdx, volMl) {
     refuseDuringInitialReads();
-    if (busy) return null;
-    busy = true;
+    if (state.dialBusy) return null;
+    state.dialBusy = true;
     writing = true;
     state.lastCupTargetIdx = targetIdx;
     const targetPayload = targetBytes(targetIdx);
@@ -153,7 +155,7 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
       throw err;
     } finally {
       writing = false;
-      busy = false;
+      state.dialBusy = false;
     }
   }
 

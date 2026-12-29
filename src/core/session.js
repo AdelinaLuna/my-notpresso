@@ -203,26 +203,33 @@ export function createSession(deps) {
     }
 
     if (state.characteristics.has(BLE_UUIDS.CHAR_CUP_TARGET) && state.characteristics.has(BLE_UUIDS.CHAR_CUP_VOLUME)) {
-      for (const targetIdx of [0, 1, 2, 3, 4, 5]) {
-        try {
-          state.lastCupTargetIdx = targetIdx;
-          const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
-          log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)}`, 'tx');
-          await write(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
-          await sleep(120);
-          const volBytes = await read(BLE_UUIDS.CHAR_CUP_VOLUME);
-          if (volBytes && volBytes.length >= 2) {
-            const vol = ((volBytes[0] & 0xFF) << 8) | (volBytes[1] & 0xFF);
-            onDialVolume(targetIdx, vol);
-            log(`[06aa3a24 Dial ${targetIdx}] ${vol} ml (${bytesToHex(volBytes)})`, 'rx');
-          } else {
-            log(`[06aa3a24 Dial ${targetIdx}] Empty/short response (${volBytes ? volBytes.length : 0}B)`, 'warn');
+      // A save still verifying would select another slot under the walk. New ones are refused meanwhile.
+      while (state.dialBusy) await sleep(100);
+      state.dialBusy = true;
+      try {
+        for (const targetIdx of [0, 1, 2, 3, 4, 5]) {
+          try {
+            state.lastCupTargetIdx = targetIdx;
+            const targetPayload = new Uint8Array([(targetIdx >> 8) & 0xFF, targetIdx & 0xFF]);
+            log(`[06aa3a14] Select Dial ${targetIdx}: ${bytesToHex(targetPayload)}`, 'tx');
+            await write(BLE_UUIDS.CHAR_CUP_TARGET, targetPayload);
+            await sleep(120);
+            const volBytes = await read(BLE_UUIDS.CHAR_CUP_VOLUME);
+            if (volBytes && volBytes.length >= 2) {
+              const vol = ((volBytes[0] & 0xFF) << 8) | (volBytes[1] & 0xFF);
+              onDialVolume(targetIdx, vol);
+              log(`[06aa3a24 Dial ${targetIdx}] ${vol} ml (${bytesToHex(volBytes)})`, 'rx');
+            } else {
+              log(`[06aa3a24 Dial ${targetIdx}] Empty/short response (${volBytes ? volBytes.length : 0}B)`, 'warn');
+            }
+          } catch (err) {
+            log(`Initial dial ${targetIdx} read failed: ${err.message}`, 'warn');
           }
-        } catch (err) {
-          log(`Initial dial ${targetIdx} read failed: ${err.message}`, 'warn');
         }
+        state.lastCupTargetIdx = null;
+      } finally {
+        state.dialBusy = false;
       }
-      state.lastCupTargetIdx = null;
     } else {
       log('Rotary dial characteristics (3a14/3a24) not available on this GATT connection.', 'warn');
     }
