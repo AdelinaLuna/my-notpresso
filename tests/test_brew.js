@@ -586,6 +586,19 @@ export default function register(test, createAppHarness) {
     assert.equal(r.h.ctx.presetSubtitle('hotwater', r.state.presetTweaks.hotwater), 'Clean Bypass Spout (Default 250 ml • Max 90°C)');
   });
 
+  test('Fix: a Stop or Cancel timer that cannot be sent says so', async () => {
+    const offline = rig();
+    offline.state.isConnected = false;
+    offline.fail = true;
+    await stop(offline);
+    assert.equal(offline.toast(), 'Please connect to the machine first!');
+
+    const failed = rig();
+    failed.fail = true;
+    await stop(failed);
+    assert.equal(failed.toast(), 'Stop failed: boom');
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

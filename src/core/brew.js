@@ -578,6 +578,7 @@ export function createBrew(deps) {
       toast('Action cancelled.');
     } catch (err) {
       log(`Cancel error: ${err.message}`, 'err');
+      toast(state.isConnected ? `Stop failed: ${err.message}` : 'Please connect to the machine first!');
     }
   }
 
