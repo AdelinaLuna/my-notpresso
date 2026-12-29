@@ -349,7 +349,7 @@ export default function register(test, createAppHarness) {
   // Split-temp with stage 1 poured, so stage 2 has been sent (or is on its way).
   const pourStage1 = async (r) => {
     await r.status(2, 4);
-    await r.status(4, 2);
+    r.status(4, 2); // not awaited: a held sleep would never return
     await r.settle();
   };
 
@@ -372,6 +372,100 @@ export default function register(test, createAppHarness) {
     await stop(r);
     assert.equal(r.open(), false);
     assert.equal(r.state.pendingStage2Split, null);
+  });
+
+  // Holds the app's next `ms` sleeps until released, so a test can act inside the gap.
+  function hold(r, ms) {
+    const held = [];
+    const run = r.h.ctx.setTimeout;
+    r.h.ctx.setTimeout = (fn, t) => (t === ms ? held.push(fn) : run(fn, t));
+    return async () => {
+      r.h.ctx.setTimeout = run;
+      assert.ok(held.length, `something waits ${ms} ms`);
+      held.splice(0).forEach((fn) => fn());
+      await r.settle();
+    };
+  }
+
+  const reconnect = (r) => {
+    r.h.ctx.onDisconnected();
+    r.state.isConnected = true;
+  };
+  const interruptions = [
+    ['Stop', stop], ['a rejection', (r) => refuse(r, 0x03)], ['a disconnect', reconnect]
+  ];
+  for (const [name, interrupt] of interruptions) {
+    test(`Fix: ${name} between recipe and brew write cancels the brew`, async () => {
+      for (const start of [
+        (ctx) => ctx.brewCustomRecipe(40, 0),
+        (ctx) => ctx.brewCustomRecipe(40, 160, { coffeeTemp: 2, waterTemp: 1 }),
+        (ctx) => ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2),
+        (ctx) => ctx.startTwoStageBloomMacro(40, 60, 130, 2)
+      ]) {
+        const r = rig();
+        const release = hold(r, 250);
+        const started = start(r.h.ctx);
+        await r.settle();
+        await interrupt(r);
+        await release();
+        await started;
+        assert.deepEqual(r.writes().filter((w) => w.startsWith('030507')), []);
+        assert.equal(r.open(), false);
+        assert.equal(r.soakShown(), false);
+      }
+    });
+  }
+
+  test('Fix: Stop during stage 2, Resume or a rinse gap sends nothing after the abort', async () => {
+    const stage2 = async (r) => { await split(r); return () => pourStage1(r); };
+    const resume = async (r) => {
+      await r.h.ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2);
+      return async () => { r.click('btnResumeAfterSoak'); await r.settle(); };
+    };
+    const rinse = async (r) => {
+      await r.h.ctx.startSystemRinseWorkflow();
+      return async () => { await r.status(2, 4); r.status(4, 2); await r.settle(); };
+    };
+    for (const [prepare, ms] of [[stage2, 350], [stage2, 250], [resume, 250], [rinse, 400]]) {
+      const r = rig();
+      const proceed = await prepare(r);
+      const release = hold(r, ms);
+      await proceed();
+      await stop(r);
+      r.trace.length = 0;
+      await release();
+      assert.deepEqual(r.writes(), [], `${ms} ms gap`);
+      assert.equal(r.open(), false);
+    }
+  });
+
+  test('Fix: a slider-cycle refusal between stage 2 recipe and brew holds the brew back', async () => {
+    const r = rig();
+    await split(r);
+    const release = hold(r, 250);
+    await pourStage1(r);
+    refuse(r, 0x12);
+    r.trace.length = 0;
+    await release();
+    assert.deepEqual(r.writes(), []);
+    assert.equal(r.title(), 'Open & Close Slider for Stage 2');
+    await cycleSlider(r);
+    assert.deepEqual(r.writes(), ['01100800000200A0000000', '03050704000000000107']);
+  });
+
+  test('Fix: Cancel timer while a custom recipe loads schedules nothing', async () => {
+    const r = rig();
+    r.el.selectScheduleDrink.value = '7';
+    r.el.selectScheduleDelay.value = '900';
+    const release = hold(r, 250);
+    const started = r.h.ctx.scheduleHardwareBrew();
+    await r.settle();
+    await stop(r);
+    r.trace.length = 0;
+    await release();
+    await started;
+    assert.deepEqual(r.writes(), []);
+    assert.equal(r.el.badgeScheduleStatus.textContent, 'Idle');
   });
 
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
