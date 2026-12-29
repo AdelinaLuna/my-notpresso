@@ -150,6 +150,7 @@ const state = {
   postBrewInterval: null,
   postBrewRemainingSec: 0,
   activeWorkflow: null, // null | 'two-stage-split' | 'water-pause-soak' | 'two-stage-bloom' | 'system-rinse'
+  startingRunId: null, // runId of the user start whose brew write has not settled
   runId: 0, // bumped by Stop, rejection, disconnect and each new start; waiting code sends nothing once it changes
   workflowStage: 0,
   soakInterval: null,
@@ -1524,13 +1525,19 @@ function getShortTempLabel(tempCode) {
 }
 
 // Supersedes the previous run: nothing of it may act later.
+// Null while another start's brew write is pending; Stop, rejection and disconnect unlock by bumping runId.
 function startRun() {
+  if (state.startingRunId === state.runId) return null;
   if (state.activeWorkflow && state.activeWorkflow.type === 'system-rinse') resetSystemRinseUI();
   state.activeWorkflow = null;
   state.pendingStage2Split = null;
   clearInterval(state.soakInterval);
   el.soakControlBox.classList.add('hidden');
-  return ++state.runId;
+  return (state.startingRunId = ++state.runId);
+}
+
+function endStart(runId) {
+  if (state.startingRunId === runId) state.startingRunId = null;
 }
 
 async function brewPreset(drinkName, sizeCode, tempCode) {
@@ -1539,6 +1546,7 @@ async function brewPreset(drinkName, sizeCode, tempCode) {
     return;
   }
   const runId = startRun();
+  if (!runId) return;
   state.lastBrewTemp = tempCode & 0xFF;
   const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
   log(`Triggering ${drinkName} (ID: 0x0${sizeCode}, Temp: ${getTempLabel(tempCode)}): ${bytesToHex(payload)}`, 'tx');
@@ -1551,6 +1559,8 @@ async function brewPreset(drinkName, sizeCode, tempCode) {
     if (runId !== state.runId) return;
     log(`Brew error: ${err.message}`, 'err');
     showToast(`Brew error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
@@ -1592,7 +1602,8 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
     return;
   }
 
-  startRun();
+  const runId = startRun();
+  if (!runId) return;
   const sequence = options.seq || state.customSequence || 'coffee-first';
   const singleTemp = options.temp !== undefined ? options.temp : state.customTemp;
   const coffeeTemp = options.coffeeTemp !== undefined ? options.coffeeTemp : state.customCoffeeTemp;
@@ -1609,6 +1620,8 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
     } catch (err) {
       log(`Custom recipe error: ${err.message}`, 'err');
       showToast(`Error: ${err.message}`);
+    } finally {
+      endStart(runId);
     }
     return;
   }
@@ -1638,6 +1651,8 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
     state.activeWorkflow = null;
     log(`Split-temp Stage 1 error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
@@ -1648,7 +1663,8 @@ async function startWaterPauseSoakWorkflow(phase1Ml, waitSec, phase2Ml, tempCode
     return;
   }
 
-  startRun();
+  const runId = startRun();
+  if (!runId) return;
   const phase1Sec = Math.max(5, Math.round(phase1Ml / 3.4));
   state.activeWorkflow = {
     type: 'water-pause-soak',
@@ -1677,6 +1693,8 @@ async function startWaterPauseSoakWorkflow(phase1Ml, waitSec, phase2Ml, tempCode
     state.activeWorkflow = null;
     log(`Water-pause start error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
@@ -1686,7 +1704,8 @@ async function startTwoStageBloomMacro(phase1Ml, waitSec, phase2Ml, tempCode) {
     return;
   }
 
-  startRun();
+  const runId = startRun();
+  if (!runId) return;
   state.activeWorkflow = {
     type: 'two-stage-bloom',
     stage: 1,
@@ -1715,6 +1734,8 @@ async function startTwoStageBloomMacro(phase1Ml, waitSec, phase2Ml, tempCode) {
     state.activeWorkflow = null;
     log(`2-Stage macro error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
@@ -1870,6 +1891,7 @@ async function scheduleHardwareBrew() {
   const drinkCode = parseInt(el.selectScheduleDrink.value, 10);
   const delaySec = parseInt(el.selectScheduleDelay.value, 10);
   const runId = startRun();
+  if (!runId) return;
 
   try {
     if (drinkCode === 7) {
@@ -1890,6 +1912,8 @@ async function scheduleHardwareBrew() {
     if (runId !== state.runId) return;
     log(`Schedule error: ${err.message}`, 'err');
     showToast(`Schedule error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
@@ -1951,7 +1975,8 @@ async function startSystemRinseWorkflow() {
     showToast('Close the capsule slider (with no capsule inside) before rinsing!');
     return;
   }
-  startRun();
+  const runId = startRun();
+  if (!runId) return;
   state.activeWorkflow = {
     type: 'system-rinse',
     stepIndex: 0,
@@ -1960,6 +1985,7 @@ async function startSystemRinseWorkflow() {
   };
   log('Starting First-Use / Post-Weekend 5-Shot System Rinse (3x Lungo + 2x Hot Water)...', 'info');
   await executeCurrentSystemRinseStep();
+  endStart(runId);
 }
 
 async function executeCurrentSystemRinseStep() {
@@ -2404,12 +2430,13 @@ async function triggerPostBrewTopUp(kind) {
     showToast('Please connect to the machine first!');
     return;
   }
+  const runId = startRun();
+  if (!runId) return;
   clearInterval(state.postBrewInterval);
   state.postBrewRemainingSec = 0;
   if (el.postBrewBox) el.postBrewBox.classList.add('hidden');
   if (el.btnStopBrew) el.btnStopBrew.classList.remove('hidden');
 
-  startRun();
   const temp = state.lastBrewTemp ?? 0;
   try {
     if (kind === 'water') {
@@ -2420,6 +2447,8 @@ async function triggerPostBrewTopUp(kind) {
   } catch (err) {
     log(`Top-up error: ${err.message}`, 'err');
     showToast(`Top-up error: ${err.message}`);
+  } finally {
+    endStart(runId);
   }
 }
 
