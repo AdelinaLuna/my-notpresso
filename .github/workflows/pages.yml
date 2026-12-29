@@ -11,35 +11,101 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
-  test:
+  # Stages the commit under test at _site. A push or manual run on main also stages ui-rework at /next/ for deploy.
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run JS & DOM regression tests
-        run: node tests/test_app.js
-      - name: Run Python regression tests
-        run: python3 tests/test_python.py
+        with:
+          ref: ${{ github.sha }}
+          path: _site
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        with:
+          ref: ui-rework
+          path: _site/next
+          persist-credentials: false
+      - name: Strip git metadata
+        run: rm -rf _site/.git _site/next/.git
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: _site
+          retention-days: 1
+          include-hidden-files: true # tests read .github/workflows
 
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+  test:
+    needs: build
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: _site
+      - name: Run JS & DOM regression tests (commit under test)
+        working-directory: _site
+        run: node tests/test_app.js
+      - name: Run Python regression tests (commit under test)
+        working-directory: _site
+        run: python3 tests/test_python.py
+      - name: Run M3 JS & DOM regression tests (ui-rework at /next/)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        working-directory: _site/next
+        run: node tests/test_app.js
+      - name: Run M3 Python regression tests (ui-rework at /next/)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        working-directory: _site/next
+        run: python3 tests/test_python.py
+      # Playwright lives only in ui-rework's tests/e2e: each suite runs only where its tree has one.
+      - uses: actions/setup-node@v4
+        if: hashFiles('_site/**/tests/e2e/package-lock.json') != ''
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: _site/**/tests/e2e/package-lock.json
+      - name: Install Playwright and Chromium (commit under test)
+        if: hashFiles('_site/tests/e2e/package-lock.json') != ''
+        working-directory: _site/tests/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run Playwright UI tests (commit under test)
+        if: hashFiles('_site/tests/e2e/package-lock.json') != ''
+        working-directory: _site/tests/e2e
+        run: npx playwright test
+      - name: Run M3 Playwright UI tests (ui-rework at /next/)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        working-directory: _site/next/tests/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+  # Only a push or manual run on main publishes. Other branches and pull requests stop after test.
+  # Own concurrency group so ui-rework and PR runs never cancel or replace a pending deploy.
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: _site
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
