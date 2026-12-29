@@ -76,6 +76,14 @@ export function createBrew(deps) {
     }
   }
 
+  // Every start the user asks for goes through here. A stage 2 left over from an earlier drink would
+  // otherwise take this one's slider-cycle refusal.
+  const asStart = (run) => async (...args) => {
+    if (!connected()) return;
+    state.pendingStage2Split = null;
+    return run(guard(), ...args);
+  };
+
   // --- Sheet ---
 
   function track(title, subtitle, durationSec) {
@@ -174,11 +182,9 @@ export function createBrew(deps) {
 
   // --- Single and split-temp brews ---
 
-  async function preset(drinkName, sizeCode, tempCode) {
-    if (!connected()) return;
+  const preset = asStart(async (live, drinkName, sizeCode, tempCode) => {
     state.activeWorkflow = null;
     state.lastBrewTemp = tempCode & 0xFF;
-    const live = guard();
     const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
     log(`Triggering ${drinkName} (ID: 0x0${sizeCode}, Temp: ${getTempLabel(tempCode)}): ${bytesToHex(payload)}`, 'tx');
 
@@ -190,7 +196,7 @@ export function createBrew(deps) {
       log(`Brew error: ${err.message}`, 'err');
       toast(`Brew error: ${err.message}`);
     }
-  }
+  });
 
   // Writes the recipe, then brews it. Throws on a failed write; false when it was cancelled on the way.
   async function single(coffeeMl, waterMl, tempCode, sequence, titleLabel, live = guard()) {
@@ -214,8 +220,7 @@ export function createBrew(deps) {
   /**
    * Executes either a Single-Temp Custom Recipe OR a 2-Stage Split-Temperature Recipe ("Great Americano")!
    */
-  async function custom(coffeeMl, waterMl, options = {}) {
-    if (!connected()) return;
+  const custom = asStart(async (live, coffeeMl, waterMl, options = {}) => {
     if (coffeeMl === 0 && waterMl === 0) {
       toast('Set at least Coffee or Water volume above 0 ml!');
       return;
@@ -260,7 +265,6 @@ export function createBrew(deps) {
     };
 
     log(`Starting 2-Stage Split-Temp Brew: [${stage1.label}] -> [${stage2.label}]`, 'info');
-    const live = guard();
     try {
       if (!await single(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label)) return;
       show({ detail: `Next up automatically: ${stage2.label}` });
@@ -269,7 +273,7 @@ export function createBrew(deps) {
       log(`Split-temp Stage 1 error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
-  }
+  });
 
   async function launchStage2(wf, withSettleDelay = false) {
     wf.stage = 2;
@@ -360,9 +364,7 @@ export function createBrew(deps) {
 
   // --- Bloom and cleaning capsule soaks ---
 
-  async function waterPauseSoak(phase1Ml, waitSec, phase2Ml, tempCode) {
-    if (!connected()) return;
-
+  const waterPauseSoak = asStart(async (live, phase1Ml, waitSec, phase2Ml, tempCode) => {
     const phase1Sec = Math.max(5, Math.round(phase1Ml / 3.4));
     state.activeWorkflow = {
       type: 'water-pause-soak',
@@ -375,7 +377,6 @@ export function createBrew(deps) {
     };
 
     log(`Starting In-Chamber Water-Pause Soak: Phase 1 (~${phase1Ml}ml / ~${phase1Sec}s) -> ${waitSec}s Soak -> ${phase2Ml}ml Flush`, 'info');
-    const live = guard();
     try {
       if (!await single(phase2Ml, 0, tempCode, 'coffee-first', `Phase 1: Wetting Capsule (${phase1Ml} ml target)`)) return;
       show({
@@ -388,11 +389,9 @@ export function createBrew(deps) {
       log(`Water-pause start error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
-  }
+  });
 
-  async function bloom(phase1Ml, waitSec, phase2Ml, tempCode) {
-    if (!connected()) return;
-
+  const bloom = asStart(async (live, phase1Ml, waitSec, phase2Ml, tempCode) => {
     state.activeWorkflow = {
       type: 'two-stage-bloom',
       stage: 1,
@@ -405,7 +404,6 @@ export function createBrew(deps) {
     };
 
     log(`Starting 2-Stage Bloom/Clean Macro: ${phase1Ml}ml -> ${waitSec}s Wait -> ${phase2Ml}ml`, 'info');
-    const live = guard();
     try {
       if (!await single(phase1Ml, 0, tempCode, 'coffee-first', `Stage 1/2: Pulling ${phase1Ml} ml (${getTempLabel(tempCode)})`)) return;
       show({
@@ -418,7 +416,7 @@ export function createBrew(deps) {
       log(`2-Stage macro error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
-  }
+  });
 
   function beginSoakCountdown(waitSec, clampMaxSec = 300) {
     if (!state.activeWorkflow) return;
@@ -491,8 +489,7 @@ export function createBrew(deps) {
 
   // --- 5-shot system rinse ---
 
-  async function startRinse() {
-    if (!connected()) return;
+  const startRinse = asStart(async (live) => {
     if (state.sliderOpen) {
       toast('Close the capsule slider (with no capsule inside) before rinsing!');
       return;
@@ -504,10 +501,10 @@ export function createBrew(deps) {
       advancing: false
     };
     log('Starting First-Use / Post-Weekend 5-Shot System Rinse (3x Lungo + 2x Hot Water)...', 'info');
-    await runRinseStep();
-  }
+    await runRinseStep(live);
+  });
 
-  async function runRinseStep() {
+  async function runRinseStep(live = guard()) {
     const wf = state.activeWorkflow;
     if (!wf || wf.type !== 'system-rinse') return;
     const s = SYSTEM_RINSE_STEPS[wf.stepIndex];
@@ -517,7 +514,6 @@ export function createBrew(deps) {
     setRinse(`Step ${s.step} / ${wf.totalSteps}`, `Running ${s.label}...`, true);
     const payload = buildProgrammedBrewPayload(s.sizeCode, s.tempCode, 0);
     log(`System Rinse [${s.step}/${wf.totalSteps}] ${s.label}: ${bytesToHex(payload)}`, 'tx');
-    const live = guard();
     try {
       await write(BLE_UUIDS.CHAR_COMMAND, payload);
       if (!live()) return;
@@ -705,7 +701,9 @@ export function createBrew(deps) {
     view, rinse,
     preset, drink, custom, saved, waterPauseSoak, bloom, startRinse,
     startSoakTimer, resume, stop, stopRinse,
-    status, slider, commandResponse, reset, guard,
+    status, slider, commandResponse, reset,
+    // For a start written elsewhere (the scheduled brew): run(live) under the same rules as the ones here.
+    start: (run) => asStart(run)(),
     // Used by the Classic UI and its tests.
     single, track, finish, dismiss, launchStage2
   };

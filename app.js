@@ -642,7 +642,7 @@ const machineIo = createMachineIo({
   write: (uuid, bytes) => writeBleCharacteristic(uuid, bytes),
   toast: (message) => showToast(message),
   onValue: (uuid, bytes) => handleRawCharacteristicBytes(uuid, bytes),
-  guard: brew.guard
+  start: brew.start
 });
 
 async function scheduleHardwareBrew() {

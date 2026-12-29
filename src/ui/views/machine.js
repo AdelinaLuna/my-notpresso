@@ -234,7 +234,7 @@ function faultCard(ctx, io) {
 export function mount(root, ctx) {
   const io = createMachineIo({
     state: ctx.state, log: ctx.log, sleep: ctx.sleep, read: ctx.read, write: ctx.write, toast: ctx.snackbar, onValue: ctx.handleValue,
-    guard: ctx.brew.guard
+    start: ctx.brew.start
   });
   const status = statusCard(ctx);
   root.append(status.element, scheduleCard(ctx, io), stockCard(ctx, io, status.showStock), settingsCard(ctx, io), rinseCard(ctx), faultCard(ctx, io));

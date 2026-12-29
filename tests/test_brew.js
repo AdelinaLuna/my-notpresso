@@ -496,6 +496,29 @@ export default function register(test, createAppHarness) {
     assert.equal(r.writes()[0], '0001', 'allowed once the walk is over');
   });
 
+  test('Fix: every new start drops a stage 2 left over from an earlier drink', async () => {
+    for (const start of [
+      (ctx) => ctx.brewPreset('Espresso', 1, 0),
+      (ctx) => ctx.brewCustomRecipe(40, 0),
+      (ctx) => ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2),
+      (ctx) => ctx.startTwoStageBloomMacro(40, 60, 130, 2),
+      (ctx) => ctx.startSystemRinseWorkflow(),
+      (ctx) => ctx.scheduleHardwareBrew()
+    ]) {
+      const r = rig();
+      r.el.selectScheduleDrink.value = '1';
+      r.el.selectScheduleDelay.value = '900';
+      await split(r);
+      await pourStage1(r); // stage 2 sent, its Brewing status never arrives
+      await start(r.h.ctx);
+      assert.equal(r.state.pendingStage2Split, null);
+      r.trace.length = 0;
+      refuse(r, 0x12); // the new drink's own refusal
+      await cycleSlider(r);
+      assert.deepEqual(r.writes(), []);
+    }
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

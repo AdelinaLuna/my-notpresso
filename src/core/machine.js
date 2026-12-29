@@ -55,9 +55,9 @@ export function scheduleBadge(badge, value) {
 }
 
 // deps: state, log(msg, type), sleep(ms), read(uuid), write(uuid, bytes), toast(text),
-// onValue(uuid, bytes) for a read result, guard() from createBrew so Cancel timer also stops a schedule
-// still loading. Every call refuses with a toast while disconnected; none throws.
-export function createMachineIo({ state, log, sleep, read, write, toast, onValue, guard = () => () => true }) {
+// onValue(uuid, bytes) for a read result, start() from createBrew so a schedule follows the same rules as
+// a brew (Cancel timer stops one still loading). Every call refuses with a toast while disconnected; none throws.
+export function createMachineIo({ state, log, sleep, read, write, toast, onValue, start = (run) => run(() => true) }) {
   function connected() {
     if (!state.isConnected) toast('Please connect to the machine first!');
     return state.isConnected;
@@ -81,26 +81,27 @@ export function createMachineIo({ state, log, sleep, read, write, toast, onValue
   /** Resolves the new timer readout, or null when nothing was scheduled. */
   async function schedule(drinkCode, delaySec) {
     if (!connected()) return null;
-    const live = guard();
-    try {
-      if (drinkCode === 7) {
-        const recipePayload = buildSetRecipePayload(state.customCoffeeMl, state.customWaterMl, state.customSequence);
-        log(`Loading custom recipe before scheduling: ${bytesToHex(recipePayload)}`, 'tx');
-        await write(BLE_UUIDS.CHAR_COMMAND, recipePayload);
-        await sleep(250);
+    return start(async (live) => {
+      try {
+        if (drinkCode === 7) {
+          const recipePayload = buildSetRecipePayload(state.customCoffeeMl, state.customWaterMl, state.customSequence);
+          log(`Loading custom recipe before scheduling: ${bytesToHex(recipePayload)}`, 'tx');
+          await write(BLE_UUIDS.CHAR_COMMAND, recipePayload);
+          await sleep(250);
+          if (!live()) return null;
+        }
+        const payload = buildProgrammedBrewPayload(drinkCode, state.selectedTemp, delaySec);
+        log(`Scheduling hardware brew in ${delaySec}s (03 05 07 04): ${bytesToHex(payload)}`, 'tx');
+        await write(BLE_UUIDS.CHAR_COMMAND, payload);
         if (!live()) return null;
+        const minutes = Math.round(delaySec / 60);
+        toast(`Scheduled brew on machine in ${minutes} min!`);
+        return `In ${minutes}m`;
+      } catch (err) {
+        fail('Schedule error', err, 'Schedule error');
+        return null;
       }
-      const payload = buildProgrammedBrewPayload(drinkCode, state.selectedTemp, delaySec);
-      log(`Scheduling hardware brew in ${delaySec}s (03 05 07 04): ${bytesToHex(payload)}`, 'tx');
-      await write(BLE_UUIDS.CHAR_COMMAND, payload);
-      if (!live()) return null;
-      const minutes = Math.round(delaySec / 60);
-      toast(`Scheduled brew on machine in ${minutes} min!`);
-      return `In ${minutes}m`;
-    } catch (err) {
-      fail('Schedule error', err, 'Schedule error');
-      return null;
-    }
+    });
   }
 
   async function readSchedule() {
