@@ -212,6 +212,29 @@ export default function register(test, createAppHarness) {
     assert.equal(failed.soakShown(), false);
   });
 
+  test('Brew [#39]: a dropped or replaced workflow takes its soak countdown with it', async () => {
+    // Tank-empty lands between the two writes, then the brew write fails.
+    const r = rig();
+    const write = r.h.ctx.writeBleCharacteristic;
+    let writes = 0;
+    r.h.ctx.writeBleCharacteristic = async (uuid, bytes) => {
+      if (++writes !== 2) return write(uuid, bytes);
+      await r.status(4, 4, true);
+      throw new Error('boom');
+    };
+    await r.h.ctx.startWaterPauseSoakWorkflow(40, 10, 130, 2);
+    assert.equal(r.toast(), 'Error: boom');
+    assert.equal(r.h.activeIntervals.size, 0, 'the early countdown is cleared');
+    assert.equal(r.soakShown(), false);
+
+    // A new start replaces a running countdown.
+    const next = rig();
+    await next.h.ctx.startWaterPauseSoakWorkflow(40, 10, 130, 2);
+    await next.click('btnTriggerSoakTimer');
+    await next.h.ctx.startTwoStageBloomMacro(15, 60, 30, 2);
+    assert.equal(next.h.activeIntervals.size, 1, 'only the new brew ticker runs');
+  });
+
   test('Brew [#39]: bloom soaks after stage 1 and sends the flush itself at 00:00', async () => {
     const r = rig();
     await r.h.ctx.startTwoStageBloomMacro(15, 10, 30, 2);

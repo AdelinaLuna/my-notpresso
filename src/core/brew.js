@@ -60,6 +60,13 @@ export function createBrew(deps) {
     onRinse();
   }
 
+  // Every change of workflow goes through here: a countdown must not outlive the one that started it.
+  function setWorkflow(wf) {
+    clearInterval(state.soakInterval);
+    state.activeWorkflow = wf;
+    if (view.soak) show({ soak: false });
+  }
+
   function connected() {
     if (!state.isConnected) toast('Please connect to the machine first!');
     return state.isConnected;
@@ -146,7 +153,7 @@ export function createBrew(deps) {
             finish();
           }
         } catch (err) {
-          state.activeWorkflow = null;
+          setWorkflow(null);
           finish({ immediate: true });
           log(`Workflow fallback error: ${err.message}`, 'err');
           toast(`Workflow error: ${err.message}`);
@@ -189,7 +196,7 @@ export function createBrew(deps) {
   // --- Single and split-temp brews ---
 
   const preset = asStart(async (live, drinkName, sizeCode, tempCode) => {
-    state.activeWorkflow = null;
+    setWorkflow(null);
     state.lastBrewTemp = tempCode & 0xFF;
     const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
     log(`Triggering ${drinkName} (ID: 0x0${sizeCode}, Temp: ${getTempLabel(tempCode)}): ${bytesToHex(payload)}`, 'tx');
@@ -240,7 +247,7 @@ export function createBrew(deps) {
 
     // If only 1 ingredient is > 0 or both temperatures are identical, run native 1-command recipe:
     if (!splitTemp || coffeeMl === 0 || waterMl === 0 || coffeeTemp === waterTemp) {
-      state.activeWorkflow = null;
+      setWorkflow(null);
       const effectiveTemp = coffeeMl === 0
         ? waterTemp
         : (options.splitTemp === false && options.temp !== undefined ? singleTemp : coffeeTemp);
@@ -262,20 +269,20 @@ export function createBrew(deps) {
       ? { coffeeMl, waterMl: 0, temp: coffeeTemp, label: `Stage 2/2: ${coffeeMl}ml Coffee (${getTempLabel(coffeeTemp)})` }
       : { coffeeMl: 0, waterMl, temp: waterTemp, label: `Stage 2/2: ${waterMl}ml Water (${getTempLabel(waterTemp)})` };
 
-    state.activeWorkflow = {
+    setWorkflow({
       type: 'two-stage-split',
       stage: 1,
       stage1,
       stage2,
       stage2Triggered: false
-    };
+    });
 
     log(`Starting 2-Stage Split-Temp Brew: [${stage1.label}] -> [${stage2.label}]`, 'info');
     try {
       if (!await single(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label)) return;
       show({ detail: `Next up automatically: ${stage2.label}` });
     } catch (err) {
-      if (live()) state.activeWorkflow = null;
+      if (live()) setWorkflow(null);
       log(`Split-temp Stage 1 error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
@@ -285,7 +292,7 @@ export function createBrew(deps) {
     wf.stage = 2;
     wf.stage2Triggered = true;
     const s2 = wf.stage2;
-    state.activeWorkflow = null;
+    setWorkflow(null);
     state.pendingStage2Split = wf;
     const live = guard();
     try {
@@ -375,7 +382,7 @@ export function createBrew(deps) {
 
   const waterPauseSoak = asStart(async (live, phase1Ml, waitSec, phase2Ml, tempCode) => {
     const phase1Sec = Math.max(5, Math.round(phase1Ml / 3.4));
-    state.activeWorkflow = {
+    setWorkflow({
       type: 'water-pause-soak',
       phase1Ml,
       phase1Sec,
@@ -383,7 +390,7 @@ export function createBrew(deps) {
       phase2Ml,
       tempCode,
       soakStarted: false
-    };
+    });
 
     log(`Starting In-Chamber Water-Pause Soak: Phase 1 (~${phase1Ml}ml / ~${phase1Sec}s) -> ${waitSec}s Soak -> ${phase2Ml}ml Flush`, 'info');
     try {
@@ -394,14 +401,14 @@ export function createBrew(deps) {
         detail: `At ~${phase1Ml} ml (~${phase1Sec}s), lift water tank 1 cm (or let low water run out) to pause chamber!`
       });
     } catch (err) {
-      if (live()) state.activeWorkflow = null;
+      if (live()) setWorkflow(null);
       log(`Water-pause start error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
   });
 
   const bloom = asStart(async (live, phase1Ml, waitSec, phase2Ml, tempCode) => {
-    state.activeWorkflow = {
+    setWorkflow({
       type: 'two-stage-bloom',
       stage: 1,
       phase1Ml,
@@ -410,7 +417,7 @@ export function createBrew(deps) {
       tempCode,
       soakStarted: false,
       stage2Triggered: false
-    };
+    });
 
     log(`Starting 2-Stage Bloom/Clean Macro: ${phase1Ml}ml -> ${waitSec}s Wait -> ${phase2Ml}ml`, 'info');
     try {
@@ -421,7 +428,7 @@ export function createBrew(deps) {
         detail: `After ${phase1Ml} ml finishes, ${waitSec}s countdown will start automatically.`
       });
     } catch (err) {
-      if (live()) state.activeWorkflow = null;
+      if (live()) setWorkflow(null);
       log(`2-Stage macro error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
     }
@@ -488,7 +495,7 @@ export function createBrew(deps) {
 
     try {
       log(`Triggering Phase 2 Extraction (${flushMl} ml @ ${getTempLabel(wf.tempCode)})...`, 'tx');
-      state.activeWorkflow = null;
+      setWorkflow(null);
       await single(flushMl, 0, wf.tempCode, 'coffee-first', `Phase 2: Extracting ${flushMl} ml (${getTempLabel(wf.tempCode)})`);
     } catch (err) {
       log(`Phase 2 resume error: ${err.message}`, 'err');
@@ -503,12 +510,12 @@ export function createBrew(deps) {
       toast('Close the capsule slider (with no capsule inside) before rinsing!');
       return;
     }
-    state.activeWorkflow = {
+    setWorkflow({
       type: 'system-rinse',
       stepIndex: 0,
       totalSteps: SYSTEM_RINSE_STEPS.length,
       advancing: false
-    };
+    });
     log('Starting First-Use / Post-Weekend 5-Shot System Rinse (3x Lungo + 2x Hot Water)...', 'info');
     await runRinseStep(live);
   });
@@ -529,7 +536,7 @@ export function createBrew(deps) {
       track(`System Rinse (${s.step}/${wf.totalSteps})`, s.label, calculateBrewDuration(s.sizeCode));
     } catch (err) {
       log(`System rinse error at step ${s.step}: ${err.message}`, 'err');
-      if (live()) state.activeWorkflow = null;
+      if (live()) setWorkflow(null);
       setRinse('Error', `System rinse halted at step ${s.step}: ${err.message}`, false);
       toast(`System rinse error: ${err.message}`);
     }
@@ -546,7 +553,7 @@ export function createBrew(deps) {
       if (live()) await runRinseStep();
       return;
     }
-    state.activeWorkflow = null;
+    setWorkflow(null);
     finish({ immediate: true });
     setRinse('Complete ✓', '5-shot System Rinse complete (3x Lungo + 2x Hot Water)! Empty drip tray & capsule bin.', false);
     log('5-Shot System Rinse finished (3x Lungo + 2x Hot Water).', 'info');
@@ -563,10 +570,8 @@ export function createBrew(deps) {
   async function stop() {
     epoch += 1;
     const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
-    state.activeWorkflow = null;
+    setWorkflow(null);
     state.pendingStage2Split = null;
-    clearInterval(state.soakInterval);
-    show({ soak: false });
 
     const stopPayload = new Uint8Array([0x03, 0x06, 0x01, 0x02]);
     log(`Sending Abort Action (03 06 01 02): ${bytesToHex(stopPayload)}`, 'tx');
@@ -638,7 +643,7 @@ export function createBrew(deps) {
     try {
       await followStatus(prevState, newState, waterTankEmpty);
     } catch (err) {
-      state.activeWorkflow = null;
+      setWorkflow(null);
       finish({ immediate: true });
       log(`Workflow update error: ${err.message}`, 'err');
       toast(`Workflow error: ${err.message}`);
@@ -662,10 +667,8 @@ export function createBrew(deps) {
     epoch += 1;
     log(`[06aa3a52 Command Rejected] ${reason} (${hex})`, 'err');
     const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
-    state.activeWorkflow = null;
+    setWorkflow(null);
     state.pendingStage2Split = null;
-    clearInterval(state.soakInterval);
-    show({ soak: false });
     finish({ immediate: true });
     show({ open: false });
     if (wasRinse) resetRinse();
