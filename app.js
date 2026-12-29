@@ -4027,7 +4027,8 @@ function initPresetDrinkCards() {
     if (quickBtn) {
       quickBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        executePresetDrink(drinkKey, card.classList.contains('expanded'));
+        // Without a dial program (sizeCode null) the collapsed card shows the edits, so brew those.
+        executePresetDrink(drinkKey, def.sizeCode === null || card.classList.contains('expanded'));
       });
     }
 

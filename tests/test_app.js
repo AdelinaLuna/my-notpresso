@@ -2360,6 +2360,39 @@ test('Dial safety: notifications still apply after Read from Machine fails', asy
   assert.equal(rig.el.valCupTargetMl.textContent, '150 ml');
 });
 
+async function quickBrew(drink, edit) {
+  const rig = brewRig();
+  const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === drink);
+  if (edit) Object.assign(rig.state.presetTweaks[drink], edit);
+  const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
+  await rig.fire(250);
+  await done;
+  return rig.txs;
+}
+
+test('Dial safety: the collapsed Great Americano quick button brews what the card shows', async () => {
+  assert.deepEqual(
+    await quickBrew('great-americano', { coffeeMl: 60, waterMl: 200, coffeeTemp: 1, waterTemp: 0, seq: 'coffee-first' }),
+    ['011008000001003c000000', '03050704000000000107']
+  );
+});
+
+test('Dial safety: an unedited Great Americano quick brew sends the default bytes', async () => {
+  assert.deepEqual(await quickBrew('great-americano'), ['01100800000200a0000000', '03050704000000000107']);
+});
+
+for (const [drink, hex] of [['espresso', '03050704000000000001'], ['americano', '03050704000000000005']]) {
+  test(`Dial safety: the quick ${drink} button keeps the dial program after edits`, async () => {
+    const rig = brewRig();
+    const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === drink);
+    Object.assign(rig.state.presetTweaks[drink], { coffeeMl: 60, waterMl: 200 });
+    const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
+    await rig.fire(250).catch(() => {});
+    await done;
+    assert.deepEqual(rig.txs, [hex]);
+  });
+}
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
