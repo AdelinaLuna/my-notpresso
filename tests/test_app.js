@@ -2693,6 +2693,21 @@ test('Final review: a size that could not be read back is not stored on the phon
   assert.equal(rig.state.machineDialVolumes[4], 125);
 });
 
+test('Final review: an update after restoring defaults does not overwrite a restored recipe', () => {
+  for (const [kind, update] of [['custom', 'updateCurrentCustomRecipe'], ['bloom', 'saveCurrentBloomRecipe']]) {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    h.ctx.confirm = () => true;
+    h.ctx.restoreCuratedFavorites();
+    const restored = storedRecipes(h);
+    h.ctx[update]();
+    const after = storedRecipes(h);
+    assert.equal(after.length, restored.length + 1);
+    assert.deepEqual(after.slice(1), restored);
+  }
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
