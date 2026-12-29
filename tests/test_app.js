@@ -222,6 +222,8 @@ function createMockElement(tagName = 'div', attrs = {}) {
       return null;
     },
     scrollIntoView() {},
+    focus() {},
+    select() {},
     setPointerCapture() {}
   };
   return elem;
@@ -2479,6 +2481,37 @@ test('Live bugs: a failed start does not block the next one', async () => {
   await rig.h.ctx.brewPreset('Espresso', 1, 0);
   assert.equal(rig.txs.length, 2);
 });
+
+const storedRecipes = h => JSON.parse(h.storage.get('notpresso_saved_recipes_v3'));
+function renameRecipe(h, idx, name) {
+  h.ctx.openRenameModal(idx);
+  h.getEl().inputRenameName.value = name;
+  h.ctx.saveRename();
+}
+
+for (const [kind, update, input] of [
+  ['custom', 'updateCurrentCustomRecipe', 'inputCustomRecipeName'],
+  ['bloom', 'saveCurrentBloomRecipe', 'inputBloomRecipeName']
+]) {
+  test(`Live bugs: renaming a loaded ${kind} recipe survives its update`, () => {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    renameRecipe(h, idx, 'Renamed');
+    h.ctx[update]();
+    assert.equal(storedRecipes(h)[idx].name, 'Renamed');
+  });
+
+  test(`Live bugs: a name typed for a ${kind} recipe wins over an earlier rename`, () => {
+    const h = createAppHarness();
+    const idx = h.getState().savedRecipes.findIndex(r => r.kind === kind);
+    h.ctx.editRecipeInCustomTab(idx);
+    h.getEl()[input].value = 'Typed';
+    renameRecipe(h, idx, 'Renamed');
+    h.ctx[update]();
+    assert.equal(storedRecipes(h)[idx].name, 'Typed');
+  });
+}
 
 // Execute all tests sequentially
 let passed = 0;
