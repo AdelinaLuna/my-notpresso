@@ -2172,6 +2172,29 @@ test('Stop safety: a new start replaces one still in its 250 ms gap', async () =
   assert.equal(rig.el.brewModalTitle.textContent, 'Brewing Espresso');
 });
 
+const NEW_STARTS = {
+  espresso: c => c.brewPreset('Espresso', 1, 0),
+  custom: c => c.brewCustomRecipe(40, 0, { temp: 2 }),
+  'water-pause': c => c.startWaterPauseSoakWorkflow(30, 30, 110, 0),
+  bloom: c => c.startTwoStageBloomMacro(30, 30, 80, 0),
+  rinse: c => c.startSystemRinseWorkflow()
+};
+
+for (const [name, start] of Object.entries(NEW_STARTS)) {
+  test(`Stop safety: a new ${name} start forgets a stale Stage 2`, async () => {
+    const rig = brewRig();
+    await splitThroughStage2(rig); // status 4 never arrives
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    if (!['espresso', 'rinse'].includes(name)) await rig.fire(250);
+    await p;
+    const expected = rig.txs.slice();
+    rig.sliderRequired();
+    await rig.slider(0x00, 0x02);
+    assert.deepEqual(rig.txs, expected);
+  });
+}
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
