@@ -1172,6 +1172,7 @@ test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order sw
   ameList.insertBefore = origInsert;
 
   // Swap Americano via its single swap button and confirm stage DOM, icon order, middle swap row, & badges flip
+  ameCard.classList.add('expanded'); // the swap button is only reachable on an open card
   await ameCard.querySelector('.btn-preset-swap-stages').dispatchEvent('click');
   assert.equal(state.presetTweaks.americano.seq, 'water-first');
   assert.equal(ameCard.querySelector('.drink-icon').textContent, '💧☕');
@@ -2389,7 +2390,6 @@ for (const [drink, hex] of [['espresso', '03050704000000000001'], ['americano', 
     const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === drink);
     Object.assign(rig.state.presetTweaks[drink], { coffeeMl: 60, waterMl: 200 });
     const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
-    await rig.fire(250).catch(() => {});
     await done;
     assert.deepEqual(rig.txs, [hex]);
   });
@@ -2560,6 +2560,26 @@ test('Live bugs: the restore confirmation says own recipes are deleted', () => {
   h.ctx.confirm = (m) => { asked = m; return false; };
   h.ctx.restoreCuratedFavorites();
   assert.match(asked, /your own saved recipes will be deleted/);
+});
+
+test('Live bugs: a collapsed Americano card describes the dial program its quick button brews', async () => {
+  const rig = brewRig();
+  const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === 'americano');
+  const head = () => [card.querySelector('.drink-icon').textContent, card.querySelector('.drink-vol').textContent];
+  const toggle = () => card.querySelector('.drink-card-main').dispatchEvent('click');
+  rig.h.ctx.applyMachineCupTargetVolume(3, 25);
+  rig.h.ctx.applyMachineCupTargetVolume(4, 125);
+  await toggle();
+  await card.querySelector('.btn-preset-swap-stages').dispatchEvent('click');
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (125ml + 25ml)']);
+  await toggle();
+  assert.deepEqual(head(), ['☕💧', 'Rotary Dial Preset (25ml + 125ml)']);
+  rig.h.ctx.applyMachineCupTargetVolume(4, 150);
+  assert.deepEqual(head(), ['☕💧', 'Rotary Dial Preset (25ml + 150ml)']);
+  await card.querySelector('.btn-preset-quick').dispatchEvent('click');
+  assert.deepEqual(rig.txs, ['03050704000000000005']);
+  await toggle();
+  assert.equal(head()[0], '💧☕');
 });
 
 // Execute all tests sequentially

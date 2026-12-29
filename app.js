@@ -3845,14 +3845,16 @@ function syncPresetCardUI(card, drinkKey) {
   if (wVal) wVal.textContent = formatPresetVolumeLabel('water', cfg.waterMl);
 
   if (isTwoStagePreset(def)) {
+    // Collapsed, a card with a dial program brews that program, so its header ignores the edits.
+    const headerSeq = def.sizeCode === null || card.classList.contains('expanded') ? cfg.seq : def.seq;
     const iconEl = card.querySelector('.drink-icon');
     if (iconEl) {
-      iconEl.textContent = cfg.seq === 'water-first' ? '💧☕' : '☕💧';
+      iconEl.textContent = headerSeq === 'water-first' ? '💧☕' : '☕💧';
     }
     const volEl = card.querySelector('.drink-vol');
     if (volEl) {
       if (drinkKey === 'americano') {
-        volEl.textContent = cfg.seq === 'water-first'
+        volEl.textContent = headerSeq === 'water-first'
           ? `Rotary Dial Preset (${def.waterMl}ml + ${def.coffeeMl}ml)`
           : `Rotary Dial Preset (${def.coffeeMl}ml + ${def.waterMl}ml)`;
       } else {
@@ -4073,10 +4075,12 @@ function initPresetDrinkCards() {
             other.classList.remove('expanded');
             const otherPanel = other.querySelector('.drink-expand-panel');
             if (otherPanel) otherPanel.classList.add('hidden');
+            syncPresetCardUI(other, other.dataset.drink);
           }
         });
         card.classList.toggle('expanded', willExpand);
         panel.classList.toggle('hidden', !willExpand);
+        syncPresetCardUI(card, drinkKey);
         state.expandedPresetDrink = willExpand ? drinkKey : null;
       });
     }
