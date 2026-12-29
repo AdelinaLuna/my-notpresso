@@ -9,9 +9,3 @@ export function h(tag, attrs = {}, ...children) {
   el.append(...children.filter((c) => c !== false && c !== null && c !== undefined));
   return el;
 }
-
-// Stand-in for a view that is not ported yet; delete once no view uses it.
-export function placeholder(title, ticket, text) {
-  return h('m3e-card', { class: 'placeholder', variant: 'outlined' },
-    h('div', { slot: 'content' }, h('h2', {}, title), h('p', {}, text), h('p', {}, `Not ported yet (#${ticket}).`)));
-}

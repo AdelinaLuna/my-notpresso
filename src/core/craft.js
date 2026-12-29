@@ -2,6 +2,7 @@
 // Pure: no DOM, no storage. Callers persist state.savedRecipes after a save.
 
 import { snapCoffeeVolume, snapWaterVolume, getRecipeTempKey } from './drinks.js';
+import { VOLUME_ML } from './protocol.js';
 
 // --- Custom builder ---
 
@@ -24,15 +25,11 @@ export function settleCustomRecipe(state) {
 
 /** The - / + buttons: they jump between 0 and the smallest amount the machine accepts. */
 export function stepCustomVolume(state, kind, delta) {
-  if (kind === 'coffee') {
-    const ml = state.customCoffeeMl;
-    const next = ml === 0 && delta > 0 ? 15 : ml === 15 && delta < 0 ? 0 : ml + delta;
-    state.customCoffeeMl = Math.max(0, Math.min(130, next));
-  } else {
-    const ml = state.customWaterMl;
-    const next = ml === 0 && delta > 0 ? 25 : ml <= 25 && delta < 0 ? 0 : ml + delta;
-    state.customWaterMl = Math.max(0, Math.min(300, next));
-  }
+  const { min, max } = VOLUME_ML[kind];
+  const prop = kind === 'coffee' ? 'customCoffeeMl' : 'customWaterMl';
+  const ml = state[prop];
+  const next = ml === 0 && delta > 0 ? min : ml <= min && delta < 0 ? 0 : ml + delta;
+  state[prop] = Math.max(0, Math.min(max, next));
 }
 
 /** Returns the confirmation text. */

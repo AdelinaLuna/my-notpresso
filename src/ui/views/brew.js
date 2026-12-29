@@ -1,31 +1,16 @@
 // Brew view: the six presets, favourites and suggestions, and the active brew sheet. Mount contract: src/ui/context.js.
-import { PRESET_DRINK_DEFAULTS } from '../../core/protocol.js';
-import { moveRecipe } from '../../core/store.js';
+import { PRESET_DRINK_DEFAULTS, VOLUME_ML } from '../../core/protocol.js';
 import {
-  getShortTempLabel, getTempLabel, formatMmSs, isTwoStagePreset, resetPresetTweak, presetVolumeLabel, presetSubtitle,
-  presetActionText, getRecipeTempKey, effectiveRecipeTempMode, recipeTotalMl, recipeDetailText
+  getShortTempLabel, formatMmSs, isTwoStagePreset, resetPresetTweak, presetVolumeLabel, presetSubtitle,
+  presetActionText, recipeTotalMl
 } from '../../core/drinks.js';
-import { bindReorder } from '../reorder.js';
-import { icon } from '../icons.js';
+import { segments, check, tempOptions, setText } from '../widgets.js';
+import { recipeList } from '../recipe-list.js';
 import { describeStatus } from '../status.js';
 import { h } from '../dom.js';
 
-const RANGE = { coffee: [15, 130], water: [25, 300] };
 const STAGE_NAME = { coffee: 'Coffee', water: 'Water' };
-const TEMPS = [1, 0, 2];
 const stageText = (kind, ml, temp) => `${ml}ml ${kind} ${getShortTempLabel(temp)}`;
-const splitText = (coffee, water) => `Split: coffee ${coffee} / water ${water}`;
-
-/** A segmented temperature choice. `onPick` gets the segment's value as a string. */
-export function segments(label, options, onPick) {
-  return h('m3e-segmented-button', { 'aria-label': label, onchange: (event) => onPick(event.target.value) },
-    ...options.map(([value, text, title]) => h('m3e-button-segment', { value, title, 'aria-label': title }, text)));
-}
-export const check = (group, value) => {
-  for (const segment of group.querySelectorAll('m3e-button-segment')) segment.checked = segment.getAttribute('value') === String(value);
-};
-export const tempOptions = () => TEMPS.map((t) => [String(t), getShortTempLabel(t), getTempLabel(t)]);
-export const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 
 function presetCard(ctx, key, onToggle) {
   const { state } = ctx;
@@ -39,7 +24,7 @@ function presetCard(ctx, key, onToggle) {
   const temps = {};
 
   function volume(kind) {
-    const [min, max] = RANGE[kind];
+    const { min, max } = VOLUME_ML[kind];
     const value = h('output', { class: 'preset-value' });
     const thumb = h('m3e-slider-thumb', { 'aria-label': `${def.name} ${kind} volume in ml`, value: tweak()[`${kind}Ml`] });
     const slider = h('m3e-slider', {
@@ -128,70 +113,6 @@ function presetCard(ctx, key, onToggle) {
   }
 
   return { element, sync };
-}
-
-/**
- * The saved recipes as reorderable cards, shared with the Saved view. `side(recipe)` sits beside the name,
- * `actions(recipe)` follow Edit, and `detail` goes to recipeDetailText().
- */
-export function recipeList(ctx, { itemClass, empty, detail, side, actions = () => [] }) {
-  const { state } = ctx;
-  const list = h('ul', { class: 'favorites' });
-  let temps = []; // one updater per card, for temperature picks made here or in another view
-  const syncTemps = () => temps.forEach((update) => update());
-
-  function card(recipe, idx) {
-    const desc = h('span', { class: 'fav-desc' });
-    const options = [...tempOptions()];
-    if (recipe.splitTemp) options.push(['split', 'Split', 'Saved split temperature']);
-    const group = segments(`${recipe.name} temperature`, options, (value) => {
-      state.recipeTempOverrides[getRecipeTempKey(recipe, idx)] = value === 'split' ? 'split' : Number(value);
-      ctx.emit('temps');
-    });
-    temps.push(() => {
-      check(group, effectiveRecipeTempMode(state, recipe, idx));
-      setText(desc, recipeDetailText(state, recipe, { splitText, ...detail, fallbackIdx: idx }));
-    });
-    return h('li', { class: `recipe-card ${itemClass}`, 'data-idx': idx },
-      h('button', { type: 'button', class: 'drag-handle', 'aria-label': `Reorder ${recipe.name}: hold and drag, or use arrow keys` }, icon('drag')),
-      h('div', { class: 'fav-info' },
-        h('span', { class: 'fav-name' }, recipe.name),
-        side(recipe),
-        desc),
-      h('div', { class: 'fav-actions' },
-        group,
-        h('m3e-button', { class: 'fav-brew', variant: 'filled', 'aria-label': `Brew ${recipe.name}`, onclick: () => ctx.brew.saved(idx) }, 'Brew'),
-        h('m3e-icon-button', {
-          class: 'fav-edit', 'aria-label': `Edit ${recipe.name} in Craft`,
-          onclick: () => { ctx.emit('edit-recipe', { id: recipe.id }); ctx.showTab('craft'); }
-        }, icon('craft')),
-        ...actions(recipe)));
-  }
-
-  function render() {
-    temps = [];
-    if (!state.savedRecipes.length) {
-      list.replaceChildren(h('li', { class: 'hint' }, empty));
-      return;
-    }
-    list.replaceChildren(...state.savedRecipes.map(card));
-    syncTemps();
-  }
-
-  bindReorder(list, {
-    item: `.${itemClass}`,
-    onCancel: render,
-    onMove: (from, to) => {
-      const moved = moveRecipe(state.savedRecipes, from, to);
-      if (!moved) return render();
-      ctx.saveRecipes();
-      ctx.snackbar(`Moved "${moved.name}"`);
-    }
-  });
-  ctx.on('recipes', render);
-  ctx.on('temps', syncTemps);
-
-  return { element: list, render };
 }
 
 function favorites(ctx) {

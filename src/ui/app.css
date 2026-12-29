@@ -15,7 +15,6 @@ body { margin: 0; font-family: system-ui, sans-serif; }
 main { grid-area: main; min-width: 0; padding: 16px; }
 .tab { display: flex; flex-direction: column; gap: 16px; max-width: 840px; margin-inline: auto; }
 .tab h2 { margin: 0 0 8px; font-size: 1.125rem; font-weight: 500; }
-.placeholder { display: block; margin-bottom: 16px; }
 
 #btnLogo, #btnSettings { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #btnLogo img { width: 32px; height: 32px; pointer-events: none; }

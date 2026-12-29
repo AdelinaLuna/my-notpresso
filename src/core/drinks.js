@@ -1,7 +1,7 @@
 // Preset and saved-recipe rules both UIs share: labels, volume limits, temperature picks, detail texts and library edits.
 // Pure: no DOM, no storage, no I/O.
 
-import { PRESET_DRINK_DEFAULTS } from './protocol.js';
+import { PRESET_DRINK_DEFAULTS, VOLUME_ML } from './protocol.js';
 import { DEFAULT_FAVORITE_RECIPES } from './store.js';
 import { DIAL_PROFILE_FACTORY } from './session.js';
 
@@ -29,15 +29,15 @@ export function formatMmSs(totalSec) {
 export function snapCoffeeVolume(rawVal) {
   const v = parseInt(rawVal, 10) || 0;
   if (v <= 7) return 0;
-  if (v < 15) return 15;
-  return Math.min(130, v);
+  if (v < VOLUME_ML.coffee.min) return VOLUME_ML.coffee.min;
+  return Math.min(VOLUME_ML.coffee.max, v);
 }
 
 export function snapWaterVolume(rawVal) {
   const v = parseInt(rawVal, 10) || 0;
   if (v <= 12) return 0;
-  if (v < 25) return 25;
-  return Math.min(300, v);
+  if (v < VOLUME_ML.water.min) return VOLUME_ML.water.min;
+  return Math.min(VOLUME_ML.water.max, v);
 }
 
 // --- Presets ---
@@ -55,8 +55,8 @@ export function resetPresetTweak(state, drinkKey) {
 function presetVolumeTag(state, kind, ml) {
   const dial = state.machineDialVolumes || DIAL_PROFILE_FACTORY;
   if (kind === 'coffee') {
-    if (ml === 15) return 'Min';
-    if (ml === 130) return 'Max';
+    if (ml === VOLUME_ML.coffee.min) return 'Min';
+    if (ml === VOLUME_ML.coffee.max) return 'Max';
     if (ml === dial[0]) return 'Ristretto';
     if (ml === dial[1]) return 'Espresso';
     if (ml === dial[2]) return 'Lungo';
@@ -64,8 +64,8 @@ function presetVolumeTag(state, kind, ml) {
     return '';
   }
   if (kind === 'water') {
-    if (ml === 25) return 'Min';
-    if (ml === 300) return 'Max';
+    if (ml === VOLUME_ML.water.min) return 'Min';
+    if (ml === VOLUME_ML.water.max) return 'Max';
     if (ml === dial[5]) return 'Hot Water';
     if (ml === dial[4]) return 'Americano';
     if (ml === 160) return 'XL';

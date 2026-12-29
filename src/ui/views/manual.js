@@ -2,6 +2,7 @@
 // Mount contract: src/ui/context.js; `host` is where the dialog is added while open.
 import { isManualSectionShown, manualPdfUrl, MANUAL_PDF } from '../../core/manual.js';
 import { h } from '../dom.js';
+import { afterToggle } from '../widgets.js';
 import { openOverlay } from '../overlay.js';
 
 const JUMPS = [
@@ -129,8 +130,7 @@ export function mount(host, ctx) {
     const filter = () => cards.forEach((card) => {
       card.hidden = !isManualSectionShown(card.dataset.manualSec, card.textContent, section, search.value);
     });
-    // Toggle buttons and chips flip their own "selected" after the click handler.
-    const sync = () => setTimeout(() => {
+    const sync = () => afterToggle(() => {
       modes.forEach((button) => button.toggleAttribute('selected', button.dataset.mode === mode));
       chips.forEach((chip) => chip.toggleAttribute('selected', chip.dataset.jump === section));
     });

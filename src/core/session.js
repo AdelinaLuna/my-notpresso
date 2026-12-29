@@ -1,7 +1,7 @@
 // Notpresso connection session: auth key, handshake, initial reads, dial calibration and disconnect reset.
 // Pure: no DOM, no browser globals. The caller passes BLE I/O, storage and logging in.
 
-import { BLE_UUIDS, DEFAULT_AUTH_KEY, PRESET_DRINK_DEFAULTS, parseAuthKeyInput, generateValidNespressoKeyHex, hexToBytes, bytesToHex } from './protocol.js';
+import { BLE_UUIDS, DEFAULT_AUTH_KEY, PRESET_DRINK_DEFAULTS, VOLUME_ML, parseAuthKeyInput, generateValidNespressoKeyHex, hexToBytes, bytesToHex } from './protocol.js';
 import { readStoredAuthKey, writeStoredAuthKey, readMachineDialVolumes, writeMachineDialVolumes } from './store.js';
 
 export const DIAL_PROFILE_FACTORY = { 0: 25, 1: 40, 2: 110, 3: 25, 4: 125, 5: 200 };
@@ -21,13 +21,13 @@ export function applyDialVolume(state, targetIdx, volMl, storage = null) {
 
   let updatedDrink = null;
   const coffeeDrink = DIAL_COFFEE_DRINK_MAP[targetIdx];
-  if (coffeeDrink && volMl >= 15 && volMl <= 130) {
+  if (coffeeDrink && volMl >= VOLUME_ML.coffee.min && volMl <= VOLUME_ML.coffee.max) {
     PRESET_DRINK_DEFAULTS[coffeeDrink].coffeeMl = volMl;
     if (state.presetTweaks && state.presetTweaks[coffeeDrink]) {
       state.presetTweaks[coffeeDrink].coffeeMl = volMl;
     }
     updatedDrink = coffeeDrink;
-  } else if (targetIdx === 4 && volMl >= 25 && volMl <= 300) {
+  } else if (targetIdx === 4 && volMl >= VOLUME_ML.water.min && volMl <= VOLUME_ML.water.max) {
     PRESET_DRINK_DEFAULTS.americano.waterMl = volMl;
     if (state.presetTweaks && state.presetTweaks.americano) {
       state.presetTweaks.americano.waterMl = volMl;

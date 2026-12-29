@@ -1,5 +1,6 @@
 // Maintenance view: dial cup sizes, descaling guide and emptying guide. Mount contract: src/ui/context.js.
 import { h } from '../dom.js';
+import { button, card, afterToggle } from '../widgets.js';
 import { applyDialVolume, DIAL_PROFILE_FACTORY, DIAL_PROFILE_APP } from '../../core/session.js';
 import {
   createDialIo, applyDialProfile, clampToSlot, dialProfileActive, DIAL_SLOTS, DIAL_PROFILE_TEXT
@@ -57,12 +58,7 @@ const EMPTYING_STEPS = [
 // The shared step data carries emoji for Classic.
 const plain = (text) => text.replace(/\p{Extended_Pictographic}\uFE0F?\s*/gu, '');
 
-const button = (label, onclick, variant = 'outlined', attrs = {}) =>
-  h('m3e-button', { variant, onclick, ...attrs }, label);
-
-const card = (title, ...children) =>
-  h('m3e-card', { variant: 'outlined' },
-    h('div', { slot: 'content', class: 'maint-card' }, h('h2', {}, title), ...children));
+const panel = (title, ...children) => card('maint-card', {}, h('h2', {}, title), ...children);
 
 function dialCard(ctx) {
   const { state } = ctx;
@@ -159,7 +155,7 @@ function dialCard(ctx) {
     } else {
       setSlider(preview);
     }
-    setTimeout(() => renderProfiles(preview)); // a toggle button flips its own "selected" after the click handler
+    afterToggle(() => renderProfiles(preview));
     ctx.snackbar(message);
   }
 
@@ -180,7 +176,7 @@ function dialCard(ctx) {
   renderOptions();
   showSlot();
 
-  return card('Dial cup sizes',
+  return panel('Dial cup sizes',
     h('p', {}, 'Read or overwrite the volumes stored in the machine for physical dial presses.'),
     h('m3e-form-field', {}, h('label', { slot: 'label', for: 'dialTarget' }, 'Rotary dial target'), select),
     h('div', { class: 'maint-head' }, h('span', {}, 'Programmed dial volume'), output),
@@ -280,7 +276,7 @@ function descaleCard(ctx) {
     h('thead', {}, h('tr', {}, ...head.map((text) => h('th', { scope: 'col' }, text)))),
     h('tbody', {}, ...rows.map((row) => h('tr', {}, ...row.map((text) => h('td', {}, text))))));
 
-  return card('Descaling guide',
+  return panel('Descaling guide',
     h('div', { class: 'maint-head' }, h('span', {}, 'Progress'), phase),
     h('p', {}, 'Hardware firmware requires the physical 6s dial handshake to arm the acid pump (BLE cannot trigger Descaling remotely for safety). Notpresso prepares the machine via BLE and auto-tracks every phase live from 06aa3a12.'),
     button('Prepare machine', prepare, 'filled'),
@@ -311,7 +307,7 @@ function descaleCard(ctx) {
       table(['Settings dial (hold Brew 6s)', 'Function / interval'], SETTINGS_REFERENCE)));
 }
 
-const emptyingCard = () => card('Emptying the System / Frost Protection',
+const emptyingCard = () => panel('Emptying the System / Frost Protection',
   h('p', {}, 'Empties the internal water circuit, e.g. before frost or long storage.'),
   h('p', { class: 'maint-warning' },
     h('strong', {}, 'Steam may come out of outlet.'),

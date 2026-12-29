@@ -1,6 +1,6 @@
 // Saved view: favorites and the recipe library. Mount contract: src/ui/context.js.
 import { renameRecipe, deleteRecipe, restoreCuratedRecipes } from '../../core/drinks.js';
-import { recipeList } from './brew.js';
+import { recipeList } from '../recipe-list.js';
 import { openOverlay } from '../overlay.js';
 import { icon } from '../icons.js';
 import { h } from '../dom.js';

@@ -1,5 +1,5 @@
 // Page driver for the new UI at `/`. Same method names as drivers/classic.js, one file per view so
-// porting tickets do not collide: replace that file's notPorted() entries with real methods.
+// porting tickets do not collide.
 import { shell } from './shell.js';
 import { brew } from './brew.js';
 import { craft } from './craft.js';

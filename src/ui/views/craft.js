@@ -3,23 +3,19 @@ import {
   settleCustomRecipe, stepCustomVolume, loadGreatAmericano, loadCustomRecipe, saveCustomRecipe, updateCustomRecipe,
   CYCLE_TEMPLATES, cycleOfRecipe, saveCycle
 } from '../../core/craft.js';
-import { segments, check, tempOptions, setText } from './brew.js';
+import { VOLUME_ML } from '../../core/protocol.js';
+import { segments, check, tempOptions, setText, button, card, afterToggle } from '../widgets.js';
 import { h } from '../dom.js';
 
+const { coffee: COFFEE, water: WATER } = VOLUME_ML;
 const STAGES = {
-  coffee: { title: 'Coffee extraction', range: '0 or 15–130 ml', max: 130, step: 1, chips: [0, 15, 25, 40, 110, 130], labels: { 15: 'Min', 130: 'Max' } },
-  water: { title: 'Hot water bypass', range: '0 or 25–300 ml', max: 300, step: 5, chips: [0, 25, 80, 125, 160, 200, 300], labels: { 25: 'Min', 160: 'XL', 300: 'Max' } }
+  coffee: { title: 'Coffee extraction', ...COFFEE, step: 1, chips: [0, COFFEE.min, 25, 40, 110, COFFEE.max] },
+  water: { title: 'Hot water bypass', ...WATER, step: 5, chips: [0, WATER.min, 80, 125, 160, 200, WATER.max], extraLabels: { 160: 'XL' } }
 };
 const COFFEE_DIAL_CHIPS = [['Ristretto', 0], ['Espresso', 1], ['Lungo', 2]]; // [label, dial slot], at chip 2..4
 const WAIT_CHIPS = [[10, '10 s (bloom)'], [15, '15 s'], [30, '30 s'], [60, '60 s (clean)'], [120, '120 s']];
 
-const button = (label, className, onclick, variant = 'outlined', attrs = {}) =>
-  h('m3e-button', { class: className, variant, onclick, ...attrs }, label);
 const chip = (attrs, onclick, text) => h('m3e-assist-chip', { class: 'craft-chip', onclick, ...attrs }, text);
-
-const card = (className, attrs, title, ...children) =>
-  h('m3e-card', { class: className, variant: 'outlined', ...attrs },
-    h('div', { slot: 'content', class: 'craft-card' }, h('h2', {}, title), ...children));
 
 /** A labelled slider with its value on the right. `set(value)` moves it without firing onInput. */
 function range(label, unit, { min, max, step }, onInput) {
@@ -60,12 +56,13 @@ function builderCard(ctx) {
   const change = (patch) => { Object.assign(state, patch); sync(); };
 
   function stage(kind) {
-    const { title, range: limits, max, step, chips, labels } = STAGES[kind];
+    const { title, min, max, step, chips, extraLabels } = STAGES[kind];
+    const labels = { [min]: 'Min', ...extraLabels, [max]: 'Max' };
     const prop = kind === 'coffee' ? 'customCoffee' : 'customWater';
     const slider = range(`${title} volume`, 'ml', { min: 0, max, step: 1 }, (ml) => change({ [`${prop}Ml`]: ml }));
-    const stepper = (direction, delta) => button(`${delta > 0 ? '+' : '−'}${step}`, `craft-${direction}`,
+    const stepper = (direction, delta) => button(`${delta > 0 ? '+' : '−'}${step}`,
       () => { stepCustomVolume(state, kind, delta); sync(); }, 'tonal',
-      { 'aria-label': `${step} ml ${direction} ${kind}` });
+      { class: `craft-${direction}`, 'aria-label': `${step} ml ${direction} ${kind}` });
     const quick = chips.map((ml) => {
       const element = chip({ 'data-ml': ml }, () => change({ [`${prop}Ml`]: Number(element.dataset.ml) }),
         labels[ml] ? `${ml} ml (${labels[ml]})` : `${ml} ml`);
@@ -75,7 +72,7 @@ function builderCard(ctx) {
     const badge = h('span', { class: 'craft-badge' });
     const element = h('section', { class: 'craft-stage', 'data-stage': kind },
       h('h3', {}, badge, ` ${title}`),
-      h('p', { class: 'craft-hint' }, limits),
+      h('p', { class: 'craft-hint' }, `0 or ${min}–${max} ml`),
       h('div', { class: 'craft-stepper' }, stepper('less', -step), slider.output, stepper('more', step)),
       slider.slider,
       h('m3e-chip-set', { 'aria-label': `${title} quick volumes` }, ...quick),
@@ -84,21 +81,22 @@ function builderCard(ctx) {
     return element;
   }
 
-  const swap = button('Swap stage order', 'craft-swap',
-    () => change({ customSequence: state.customSequence === 'water-first' ? 'coffee-first' : 'water-first' }));
+  const swap = button('Swap stage order',
+    () => change({ customSequence: state.customSequence === 'water-first' ? 'coffee-first' : 'water-first' }),
+    'outlined', { class: 'craft-swap' });
   const list = h('div', { class: 'craft-stages' }, stage('coffee'), swap, stage('water'));
   const total = h('dd', { class: 'craft-total' });
   const profile = h('dd', { class: 'craft-profile' });
   const name = nameField('craftName', 'Recipe name', 'e.g. Espresso Long Americano');
-  const brew = button('', 'craft-brew', () => ctx.brew.custom(state.customCoffeeMl, state.customWaterMl), 'filled');
-  const update = button('Update existing', 'craft-update', () => {
+  const brew = button('', () => ctx.brew.custom(state.customCoffeeMl, state.customWaterMl), 'filled', { class: 'craft-brew' });
+  const update = button('Update existing', () => {
     const { recipe, updated } = updateCustomRecipe(state, name.input.value.trim());
     done(recipe, updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
-  }, 'outlined', { hidden: true });
-  const save = button('Save to library', 'craft-save', () => {
+  }, 'outlined', { class: 'craft-update', hidden: true });
+  const save = button('Save to library', () => {
     const recipe = saveCustomRecipe(state, name.input.value.trim());
     done(recipe, `Saved "${recipe.name}" to Library!`);
-  });
+  }, 'outlined', { class: 'craft-save' });
 
   function done(recipe, message) {
     update.hidden = false;
@@ -135,12 +133,12 @@ function builderCard(ctx) {
     });
   }
 
-  const element = card('craft-builder', {}, 'Custom recipe',
-    button('Load Great Americano', 'craft-americano', () => {
+  const element = card('craft-card', { class: 'craft-builder' }, h('h2', {}, 'Custom recipe'),
+    button('Load Great Americano', () => {
       const message = loadGreatAmericano(state);
       sync();
       ctx.snackbar(message);
-    }),
+    }, 'outlined', { class: 'craft-americano' }),
     list,
     h('dl', { class: 'craft-summary' },
       h('div', {}, h('dt', {}, 'Total cup volume'), total),
@@ -179,20 +177,20 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
   const change = (patch) => { Object.assign(cycle, patch); sync(); };
 
   const sliders = {
-    phase1Ml: range('Phase 1 volume', 'ml', { min: 15, max: 130, step: 1 }, (v) => change({ phase1Ml: v })),
+    phase1Ml: range('Phase 1 volume', 'ml', { ...COFFEE, step: 1 }, (v) => change({ phase1Ml: v })),
     waitSec: range('Soak pause', 'sec', { min: 5, max: 240, step: 5 }, (v) => change({ waitSec: v })),
-    phase2Ml: range('Phase 2 volume', 'ml', { min: 15, max: 130, step: 1 }, (v) => change({ phase2Ml: v }))
+    phase2Ml: range('Phase 2 volume', 'ml', { ...COFFEE, step: 1 }, (v) => change({ phase2Ml: v }))
   };
   const field = (label, prop, ...rest) => [
     h('div', { class: 'craft-label' }, h('span', {}, label), sliders[prop].output), sliders[prop].slider, ...rest
   ];
   const picks = templates.map(([id, label]) => ({
     id,
-    element: button(label, 'craft-template', () => {
+    element: button(label, () => {
       editingId = null;
       change(CYCLE_TEMPLATES[id]);
-      setTimeout(sync); // a toggle button flips its own "selected" after the click handler
-    }, 'tonal', { toggle: true, 'data-template': id })
+      afterToggle(sync);
+    }, 'tonal', { class: 'craft-template', toggle: true, 'data-template': id })
   }));
   const temps = segments(`${title} temperature`, tempOptions(), (v) => change({ temp: Number(v) }));
   const name = nameField(`craftCycle-${key}`, 'Cycle name', `e.g. ${defaultName}`);
@@ -214,22 +212,22 @@ function cycleCard(ctx, { key, title, intro, templates, defaultName, extra }) {
     ctx.snackbar(updated ? `Updated "${recipe.name}"` : `Saved "${recipe.name}"`);
   }
 
-  const element = card('craft-cycle', { 'data-cycle': key }, title,
+  const element = card('craft-card', { class: 'craft-cycle', 'data-cycle': key }, h('h2', {}, title),
     h('p', {}, intro),
     h('div', { class: 'craft-actions' }, ...picks.map((p) => p.element)),
-    ...field('Phase 1: wetting (15–130 ml)', 'phase1Ml'),
+    ...field(`Phase 1: wetting (${COFFEE.min}–${COFFEE.max} ml)`, 'phase1Ml'),
     ...field('Soak pause (5–240 sec)', 'waitSec',
       h('m3e-chip-set', { 'aria-label': `${title} quick pause times` },
         ...WAIT_CHIPS.map(([sec, text]) => chip({ 'data-sec': sec }, () => change({ waitSec: sec }), text))),
       h('p', { class: 'craft-hint' }, 'Paused by an empty water tank, the machine holds the capsule clamped for up to 300 seconds (5 minutes).')),
-    ...field('Phase 2: extract (15–130 ml)', 'phase2Ml'),
+    ...field(`Phase 2: extract (${COFFEE.min}–${COFFEE.max} ml)`, 'phase2Ml'),
     h('span', { class: 'craft-label' }, 'Temperature'),
     temps,
     extra,
     name.element,
-    button('Start water-pause soak', 'craft-pause', () => ctx.brew.waterPauseSoak(...args()), 'filled'),
-    button('Run 2-stage macro', 'craft-macro', () => ctx.brew.bloom(...args())),
-    button('Save cycle to library', 'craft-save', save));
+    button('Start water-pause soak', () => ctx.brew.waterPauseSoak(...args()), 'filled', { class: 'craft-pause' }),
+    button('Run 2-stage macro', () => ctx.brew.bloom(...args()), 'outlined', { class: 'craft-macro' }),
+    button('Save cycle to library', save, 'outlined', { class: 'craft-save' }));
   ctx.on('new-recipe', () => { editingId = null; }); // "New recipe" in Saved: the next save adds one
   ctx.on('recipes', () => name.follow(state.savedRecipes));
   sync();

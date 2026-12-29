@@ -29,7 +29,7 @@
 //   brew                               the brew workflows; interface at the top of src/core/brew.js.
 //                                      Already fed with telemetry and disconnects: only call the starts and buttons.
 //   read(uuid), write(uuid, bytes)     queued GATT I/O; feed a read into handleValue(uuid, bytes)
-//   authenticate(force), getAuthKey(), setAuthKey(hex)
+//   authenticate(force), getAuthKey()
 //   saveAuthKey(text), createPairingKey(), factoryReset(confirm)   see src/core/session.js
 //   requireConnection()                false (with a snackbar) when not connected
 //   snackbar(text)
@@ -38,7 +38,7 @@
 //                                      bottom sheet, Android Back closes it (unless not dismissible)
 //   showTab('brew' | 'craft' | 'saved' | 'machine')
 //   saveRecipes()                      persists state.savedRecipes and emits 'recipes'
-// Icons: import { icon } from '../icons.js'. Elements: import { h } from '../dom.js'.
+// Icons: import { icon } from '../icons.js'. Elements: import { h } from '../dom.js'; shared ones in '../widgets.js'.
 import { state, saveSavedRecipes } from '../core/store.js';
 import { createBrew } from '../core/brew.js';
 import { log } from './log.js';
@@ -102,7 +102,6 @@ export function createContext({ showTab }) {
     toggleConnection: connection.toggle, // the app bar's Connect button
     authenticate: session.authenticate,
     getAuthKey: session.getAuthKey,
-    setAuthKey: session.setAuthKey,
     saveAuthKey: session.saveAuthKey,
     createPairingKey: session.createPairingKey,
     factoryReset: session.factoryReset,

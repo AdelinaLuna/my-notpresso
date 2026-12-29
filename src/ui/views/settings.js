@@ -1,6 +1,7 @@
 // Settings sheet: auth key, pairing, appearance, help and factory reset. Mount contract: src/ui/context.js.
 import { INVALID_AUTH_KEY_MESSAGE } from '../../core/session.js';
 import { h } from '../dom.js';
+import { afterToggle } from '../widgets.js';
 import { getScheme, setScheme } from '../theme.js';
 
 export function mount(root, ctx) {
@@ -47,7 +48,7 @@ export function mount(root, ctx) {
   const sync = () => choices.forEach((b) => b.toggleAttribute('selected', b.dataset.scheme === getScheme()));
   function choose(scheme) {
     setScheme(scheme);
-    setTimeout(sync); // a toggle button flips its own "selected" after the click handler
+    afterToggle(sync);
   }
   sync();
 

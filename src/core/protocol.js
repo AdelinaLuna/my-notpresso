@@ -56,6 +56,9 @@ export const SYSTEM_RINSE_STEPS = [
 // Default fallback BLE Auth Key (Override in Settings -> Auth Key; app.js stores the override)
 export const DEFAULT_AUTH_KEY = '82C15F832A864437';
 
+// The amounts a recipe accepts (0 also means "no such stage"). The rotary dial has its own, per slot.
+export const VOLUME_ML = { coffee: { min: 15, max: 130 }, water: { min: 25, max: 300 } };
+
 export const PRESET_DRINK_DEFAULTS = {
   hotwater:          { name: 'Hot Water',          sizeCode: 4,    coffeeMl: 0,   waterMl: 250, temp: 2,       splitTemp: false, actionLabel: 'Dispense' },
   ristretto:         { name: 'Ristretto',          sizeCode: 0,    coffeeMl: 25,  waterMl: 0,   temp: 0,       splitTemp: false, actionLabel: 'Brew' },

@@ -7,6 +7,7 @@ import { createEmptyingLockout } from '../../core/lockout.js';
 import { ledTelematics, rejectionBanner } from '../../core/telemetry.js';
 import { WATER_HARDNESS_INFO } from '../../core/descale.js';
 import { h } from '../dom.js';
+import { button, card } from '../widgets.js';
 
 const DRINKS = [[1, 'Espresso'], [2, 'Lungo'], [5, 'Americano'], [0, 'Ristretto'], [4, 'Hot Water'], [7, 'Current custom recipe']];
 const DELAYS = [[60, 'In 1 min'], [300, 'In 5 min'], [900, 'In 15 min'], [1800, 'In 30 min'], [3600, 'In 1 hour'], [7200, 'In 2 hours']];
@@ -14,14 +15,10 @@ const STANDBY = [[540, '9 minutes (default)'], [1800, '30 minutes'], [7200, '2 h
 const HARDNESS = ['Very soft', 'Soft', 'Medium', 'Hard (default)', 'Very hard'].map((name, level) => [level, `${level}: ${name}`]);
 const SLOTS = Array.from({ length: 10 }, (_, slot) => [slot, slot ? `Slot ${slot}` : 'Slot 0 (latest)']);
 
-const button = (label, onclick, variant = 'outlined', attrs = {}) =>
-  h('m3e-button', { variant, onclick, ...attrs }, label);
 const actions = (...buttons) => h('div', { class: 'machine-actions' }, ...buttons);
 const badge = (name, text) => h('span', { class: `machine-badge ${name}` }, text);
-const card = (title, aside, ...children) =>
-  h('m3e-card', { variant: 'outlined' },
-    h('div', { slot: 'content', class: 'machine-card' },
-      h('div', { class: 'machine-head' }, h('h2', {}, title), aside), ...children));
+const panel = (title, aside, ...children) =>
+  card('machine-card', {}, h('div', { class: 'machine-head' }, h('h2', {}, title), aside), ...children);
 
 function select(id, label, options, initial) {
   const element = h('m3e-select', { id },
@@ -39,7 +36,7 @@ function statusCard(ctx) {
   const fields = {};
   const entry = (name, label) => h('div', {}, h('dt', {}, label), (fields[name] = h('dd', { 'data-field': name }, '--')));
   const set = (name, text) => { fields[name].textContent = text; };
-  const element = card('Status', null, h('dl', { class: 'machine-fields' },
+  const element = panel('Status', null, h('dl', { class: 'machine-fields' },
     entry('machine', 'Machine'), entry('slider', 'Slider'), entry('pairing', 'Auth / stock'),
     entry('descale', 'Descale alert'), entry('serial', 'Serial'), entry('firmware', 'Firmware')));
 
@@ -86,7 +83,7 @@ function scheduleCard(ctx, io) {
   });
   ctx.on('stopped', () => set('Idle'));
 
-  return card('Scheduled brew', timer,
+  return panel('Scheduled brew', timer,
     h('p', { class: 'machine-hint' }, 'Runs on the machine\'s own countdown, even if your phone disconnects. Uses the temperature last picked on Brew.'),
     h('div', { class: 'machine-row' }, drink.field, delay.field),
     actions(button('Set timer', schedule, 'filled'), button('Read timer', io.readSchedule), button('Cancel timer', () => ctx.brew.stop(), 'text')));
@@ -161,7 +158,7 @@ function stockCard(ctx, io, showPairingStock) {
     else if (value.type === 'threshold') renderThreshold(true);
   });
 
-  return card('Capsule stock', level,
+  return panel('Capsule stock', level,
     gauge,
     h('p', {}, 'Remaining capsules: ', counter),
     h('div', { class: 'machine-row' }, field(count, 'Capsules'), actions(step(-10), step(10), step(50))),
@@ -190,7 +187,7 @@ function settingsCard(ctx, io) {
   });
   describe();
 
-  return card('Auto-off and water hardness', null,
+  return panel('Auto-off and water hardness', null,
     standby.field,
     actions(button('Set auto-off', () => io.writeStandby(standby.value), 'filled')),
     hardness.field,
@@ -214,7 +211,7 @@ function rinseCard(ctx) {
   ctx.on('rinse', render);
   render();
 
-  return card('5-shot system rinse', status,
+  return panel('5-shot system rinse', status,
     h('p', {}, 'For first use or after a break (manual pp. 7, 10): three Lungo, then two Hot Water.'),
     h('ol', { class: 'machine-list' },
       h('li', {}, 'Fill the tank with fresh potable water.'),
@@ -231,7 +228,7 @@ function faultCard(ctx, io) {
   ctx.on('value', (value) => {
     if (value.type === 'error-record' && value.record) record.textContent = value.record.summary;
   });
-  return card('Fault history', null,
+  return panel('Fault history', null,
     slot.field,
     actions(button('Read fault slot', () => io.readErrorSlot(slot.value))),
     h('p', {}, 'Record: ', record));

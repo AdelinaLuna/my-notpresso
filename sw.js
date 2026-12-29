@@ -16,6 +16,8 @@ const ASSETS = [
   './src/ui/holds.js',
   './src/ui/log.js',
   './src/ui/dom.js',
+  './src/ui/widgets.js',
+  './src/ui/recipe-list.js',
   './src/ui/icons.js',
   './src/ui/reorder.js',
   './src/ui/views/brew.js',
