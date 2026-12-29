@@ -2944,6 +2944,9 @@ function saveRename() {
     return;
   }
   const r = state.savedRecipes[state.renamingRecipeIndex];
+  // A loaded recipe's name field that still shows the old name was not typed by the user.
+  const input = r.kind === 'bloom' ? el.inputBloomRecipeName : el.inputCustomRecipeName;
+  if (r.id === state.editingRecipeId && input && input.value.trim() === r.name) input.value = newName;
   r.name = newName;
   persistSavedRecipes();
   renderLibrary();
