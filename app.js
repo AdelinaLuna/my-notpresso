@@ -1937,7 +1937,7 @@ async function emergencyStop() {
   const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
   state.activeWorkflow = null;
   state.runId++;
-  const hadPendingStage2 = !!state.pendingStage2Split;
+  const waitingForSlider = !!state.pendingStage2Split?.awaitingSliderCycle;
   state.pendingStage2Split = null;
   clearInterval(state.soakInterval);
   el.soakControlBox.classList.add('hidden');
@@ -1954,7 +1954,8 @@ async function emergencyStop() {
     showToast('Action cancelled.');
   } catch (err) {
     log(`Cancel error: ${err.message}`, 'err');
-    if (hadPendingStage2) finishBrewTracking({ immediate: true }); // nothing left for the modal to wait on
+    showToast('Stop failed');
+    if (waitingForSlider) finishBrewTracking({ immediate: true }); // nothing is pouring; otherwise keep Stop on screen
   }
 }
 
