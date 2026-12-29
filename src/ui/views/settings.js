@@ -2,7 +2,7 @@
 import { INVALID_AUTH_KEY_MESSAGE } from '../../core/session.js';
 import { h } from '../dom.js';
 import { afterToggle } from '../widgets.js';
-import { getScheme, setScheme } from '../theme.js';
+import { getScheme, setScheme, getDrinkArt, setDrinkArt } from '../theme.js';
 
 export function mount(root, ctx) {
   const sheet = root.closest('m3e-bottom-sheet');
@@ -52,6 +52,14 @@ export function mount(root, ctx) {
   }
   sync();
 
+  const drinkIcons = h('m3e-switch', {
+    checked: getDrinkArt(),
+    onchange: (event) => {
+      setDrinkArt(event.target.checked);
+      ctx.emit('drink-art');
+    }
+  });
+
   const code = (text) => h('code', {}, text);
   root.append(
     h('h3', {}, 'Auth key'),
@@ -69,6 +77,7 @@ export function mount(root, ctx) {
       h('li', {}, 'Paste the resulting 16-character key above and tap Connect.')),
     h('h3', {}, 'Appearance'),
     h('m3e-button-group', { 'aria-label': 'Colour scheme' }, ...choices),
+    h('label', { class: 'setting-switch' }, drinkIcons, ' Drink icons and brew animation'),
     h('h3', {}, 'Help'),
     h('div', { class: 'settings-actions' },
       h('m3e-button', { variant: 'outlined', onclick: () => ctx.emit('open-manual') }, 'User manual'),

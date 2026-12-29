@@ -339,3 +339,37 @@ test('temperature picks name Warm, Hot and Max where they fit and show degrees w
   await expect(coffee.nth(2)).toHaveText('Max ~90°C', { useInnerText: true });
   for (let i = 0; i < 3; i++) expect(await clipped(coffee.nth(i))).toBe(false);
 });
+
+// New UI only: drink icons on show the phase cup and the steam on the brew sheet; reduced motion stops the steam.
+test('the brew sheet shows its phase cup and steam only while drink icons are on', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui, machine } = await openApp(page);
+  await ui.connect();
+  const art = page.locator('#sheet-brew .brew-art');
+  const steam = page.locator('#sheet-brew .steam');
+
+  await machine.clearWrites();
+  await ui.brewPreset('espresso');
+  await ui.expectBrewSheet('Brewing Espresso');
+  await expect(art).toBeHidden();
+  await machine.pushStatus({ state: 2 });
+  await ui.expectBrewSheetClosed();
+
+  await ui.openSettings();
+  await page.locator('#sheet-settings m3e-switch').click();
+  await ui.closeSettings();
+  await ui.brewPreset('espresso');
+  await expect(art).toBeVisible();
+  await expect(art).toHaveAttribute('aria-hidden', 'true');
+  await expect(art.locator('.cup-graphic')).toHaveText('☕');
+  await expect(steam).toHaveCount(3);
+  await expect(page.locator('#sheet-brew .steam-wrap')).toBeVisible();
+  await machine.pushStatus({ state: 4 });
+  await machine.pushStatus({ state: 2 });
+  await ui.expectBrewSheetClosed();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await ui.brewPreset('espresso');
+  await expect(art).toBeVisible();
+  await expect(page.locator('#sheet-brew .steam-wrap')).toBeHidden();
+});

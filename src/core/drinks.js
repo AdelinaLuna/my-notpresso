@@ -103,6 +103,16 @@ export function presetSubtitle(drinkKey, cfg) {
   return waterFirst ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
 }
 
+/** Classic's brew sheet icon per phase. Kept here, not in src/ui, so the shell stays emoji-free (tests/test_app.js). */
+export const BREW_PHASE_ICON = { brewing: '☕', soaking: '⏱️', done: '✨' };
+
+/** The icon on a collapsed preset card when drink icons are on. Two-stage cards follow the stage order (Classic's icons). */
+export function presetIcon(drinkKey, cfg) {
+  if (drinkKey === 'hotwater') return '💧';
+  if (!isTwoStagePreset(PRESET_DRINK_DEFAULTS[drinkKey])) return '☕';
+  return cfg.seq === 'water-first' ? '💧☕' : '☕💧';
+}
+
 /** Label of the "brew with these settings" button. `stageText(kind, ml, tempCode)` words one stage. */
 export function presetActionText(def, cfg, stageText) {
   if (isTwoStagePreset(def)) {

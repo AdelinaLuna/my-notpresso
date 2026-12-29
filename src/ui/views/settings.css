@@ -3,3 +3,4 @@
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .recovery { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .about { color: var(--md-sys-color-on-surface-variant); font-size: 0.75rem; }
+.setting-switch { display: flex; align-items: center; gap: 8px; }

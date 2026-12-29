@@ -276,3 +276,37 @@ test("a sheet's last item, scrolled to the end, clears a 56px browser toolbar", 
   });
   await expect.poll(clearance).toBeGreaterThanOrEqual(56);
 });
+
+// Drink icons and the brew animation: a Settings switch, off by default, stored in the M3 prefs beside the theme.
+const prefs = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('notpresso_m3_prefs')));
+const drinkIconSwitch = (page) => page.locator('#sheet-settings m3e-switch');
+
+test('drink icons are off by default, and the Settings switch shows them without a reload', async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator('.preset[data-drink="americano"] .preset-icon')).toBeHidden();
+  await page.locator('#btnSettings').click();
+  await drinkIconSwitch(page).click();
+  await page.locator('#sheet-settings').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.preset[data-drink="americano"] .preset-icon')).toHaveText('☕💧');
+  await expect(page.locator('.preset[data-drink="hotwater"] .preset-icon')).toHaveText('💧');
+  await expect(page.locator('.preset[data-drink="americano"] .preset-icon')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('.preset[data-drink="americano"] .preset-toggle')).toHaveAccessibleName(/^Americano Rotary Dial Preset/);
+  expect(await prefs(page)).toEqual({ drinkIcons: true }); // nothing else was stored
+});
+
+test('the drink icon setting sits beside the theme, survives reload and keeps the theme choice', async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => localStorage.setItem('notpresso_m3_prefs', JSON.stringify({ scheme: 'light' })));
+  await page.reload();
+  await page.locator('#btnSettings').click();
+  await drinkIconSwitch(page).click();
+  expect(await prefs(page)).toEqual({ scheme: 'light', drinkIcons: true });
+  await page.locator('#sheet-settings m3e-button[data-scheme="dark"]').click();
+  expect(await prefs(page)).toEqual({ scheme: 'dark', drinkIcons: true });
+
+  await page.reload();
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
+  await expect(page.locator('.preset[data-drink="espresso"] .preset-icon')).toHaveText('☕');
+  await page.locator('#btnSettings').click();
+  await expect(drinkIconSwitch(page)).toHaveJSProperty('checked', true);
+});

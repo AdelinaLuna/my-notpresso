@@ -21,6 +21,7 @@
 //                 The sender also calls ctx.showTab('craft').
 //   'new-recipe'    from Saved ("New recipe" and Restore); Craft drops the entries it is editing.
 //   'show-descale' the LED banner's jump: Maintenance scrolls to its descaling guide
+//   'drink-art'    the Settings switch for drink icons and the brew animation changed (theme.js)
 //   'open-manual' { section, page }  opens the manual there, e.g. { section: 'descaling', page: 19 }
 // Views may add their own. Handlers may be async; errors are logged and shown.
 //

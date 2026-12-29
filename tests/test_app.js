@@ -3178,6 +3178,25 @@ test('Final review: a bloom template tapped after loading a bloom recipe saves a
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
+test('Feature: drink icons follow Classic: one cup for single presets, water for hot water, and the two-stage icon follows the Swap order', async () => {
+  const drinks = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/drinks.js')).href);
+  const { PRESET_DRINK_DEFAULTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/protocol.js')).href);
+  const cfg = (key, patch = {}) => ({ ...PRESET_DRINK_DEFAULTS[key], ...patch });
+  assert.equal(drinks.presetIcon('hotwater', cfg('hotwater')), '💧');
+  assert.equal(drinks.presetIcon('ristretto', cfg('ristretto')), '☕');
+  assert.equal(drinks.presetIcon('espresso', cfg('espresso')), '☕');
+  assert.equal(drinks.presetIcon('lungo', cfg('lungo')), '☕');
+  assert.equal(drinks.presetIcon('americano', cfg('americano')), '☕💧');
+  assert.equal(drinks.presetIcon('americano', cfg('americano', { seq: 'water-first' })), '💧☕');
+  assert.equal(drinks.presetIcon('great-americano', cfg('great-americano')), '💧☕');
+  assert.equal(drinks.presetIcon('great-americano', cfg('great-americano', { seq: 'coffee-first' })), '☕💧');
+});
+
+test('Feature: brew sheet phase icons follow Classic: cup while brewing, timer while soaking, sparkles when done', async () => {
+  const drinks = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/drinks.js')).href);
+  assert.deepEqual(drinks.BREW_PHASE_ICON, { brewing: '☕', soaking: '⏱️', done: '✨' });
+});
+
 for (const { name, fn } of tests) {
   try {
     await fn();
@@ -3191,3 +3210,4 @@ for (const { name, fn } of tests) {
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed (${tests.length} total)`);
 if (failed > 0) process.exit(1);
+

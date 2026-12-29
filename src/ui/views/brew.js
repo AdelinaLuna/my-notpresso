@@ -2,9 +2,10 @@
 import { PRESET_DRINK_DEFAULTS, VOLUME_ML } from '../../core/protocol.js';
 import {
   getShortTempLabel, formatMmSs, isTwoStagePreset, resetPresetTweak, presetVolumeLabel, presetSubtitle,
-  presetActionText, recipeTotalMl
+  presetActionText, presetIcon, BREW_PHASE_ICON, recipeTotalMl
 } from '../../core/drinks.js';
 import { segments, check, tempOptions, setText } from '../widgets.js';
+import { getDrinkArt } from '../theme.js';
 import { recipeList } from '../recipe-list.js';
 import { describeStatus } from '../status.js';
 import { h } from '../dom.js';
@@ -76,9 +77,10 @@ function presetCard(ctx, key, onToggle) {
       h('m3e-button', { class: 'preset-reset', variant: 'text', onclick: () => { resetPresetTweak(state, key); sync(); } }, 'Reset default'),
       action));
   const subtitle = h('span', { class: 'preset-sub' });
+  const icon = h('span', { class: 'preset-icon', 'aria-hidden': 'true', hidden: true }); // drink icons setting
   const toggle = h('button', {
     type: 'button', class: 'preset-toggle', 'aria-controls': panel.id, onclick: () => onToggle(key)
-  }, h('span', { class: 'preset-name' }, def.name), subtitle);
+  }, h('span', { class: 'preset-name' }, icon, def.name), subtitle);
   const quick = h('m3e-button', {
     class: 'preset-quick', variant: 'tonal', 'aria-label': `${def.actionLabel} ${def.name}`,
     onclick: () => ctx.brew.drink(key, state.expandedPresetDrink === key)
@@ -90,6 +92,8 @@ function presetCard(ctx, key, onToggle) {
   function sync() {
     const cfg = tweak();
     setText(subtitle, presetSubtitle(key, cfg));
+    icon.hidden = !getDrinkArt();
+    setText(icon, presetIcon(key, cfg));
     for (const [kind, { thumb, value }] of Object.entries(sliders)) {
       if (Number(thumb.value) !== cfg[`${kind}Ml`]) thumb.value = cfg[`${kind}Ml`];
       setText(value, presetVolumeLabel(state, kind, cfg[`${kind}Ml`]));
@@ -145,8 +149,18 @@ function brewSheet(ctx) {
     clamp);
   // The sheet covers the app bar and the LED banner, so faults are repeated here.
   const fault = h('p', { class: 'brew-fault', role: 'alert', hidden: true });
+  // Drink icons setting: the steaming cup and the phase icon, decorative. Last, so faults and soak buttons stay first.
+  const cup = h('span', { class: 'cup-graphic' });
+  const art = h('div', { class: 'brew-art', 'aria-hidden': 'true', hidden: true },
+    h('span', { class: 'steam-wrap' }, h('span', { class: 'steam' }), h('span', { class: 'steam' }), h('span', { class: 'steam' })),
+    cup);
+  const showArt = () => {
+    art.hidden = !getDrinkArt();
+    setText(cup, BREW_PHASE_ICON[ctx.brew.view.phase] ?? '');
+  };
   // Faults and the soak buttons come first: on a short screen the rest scrolls, or sits under a snackbar.
-  sheet.body.append(fault, soak, detail, progress);
+  sheet.body.append(fault, soak, detail, progress, art);
+  ctx.on('drink-art', showArt);
   const showFault = () => {
     const { health, summary } = describeStatus(ctx.state);
     fault.hidden = health !== 'error';
@@ -159,6 +173,7 @@ function brewSheet(ctx) {
   let shown = false;
   ctx.on('brew', () => {
     const view = ctx.brew.view;
+    showArt();
     setText(sheet.heading, view.title);
     sheet.element.setAttribute('aria-label', view.title);
     setText(detail, view.detail);
@@ -189,6 +204,7 @@ export function mount(root, ctx) {
   root.append(h('div', { class: 'presets' }, ...cards.map((card) => card.element)), saved.element);
   brewSheet(ctx);
   ctx.on('dial', syncPresets); // dial cup sizes read on connect change the preset defaults
+  ctx.on('drink-art', syncPresets);
   syncPresets();
   saved.render();
 }

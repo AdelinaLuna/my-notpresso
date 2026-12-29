@@ -38,6 +38,17 @@ export function initTheme(element) {
 
 export const getScheme = () => choice;
 
+// Drink icons and the brew animation (Settings). Off unless switched on; stored beside the scheme without touching it.
+let drinkArt = readPrefs()?.drinkIcons === true;
+export const getDrinkArt = () => drinkArt;
+
+export function setDrinkArt(on) {
+  drinkArt = on;
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), drinkIcons: on }));
+  } catch { /* storage blocked: the switch lasts for this session */ }
+}
+
 export function setScheme(scheme) {
   choice = scheme;
   apply();
