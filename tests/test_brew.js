@@ -633,6 +633,25 @@ export default function register(test, createAppHarness) {
     assert.equal(r.open(), true);
   });
 
+  test('Fix: a failed Stop keeps the sheet and its Stop unless the run only waits for the slider', async () => {
+    const pouring = rig();
+    await split(pouring);
+    await pourStage1(pouring);
+    pouring.fail = true;
+    await stop(pouring);
+    assert.equal(pouring.toast(), 'Stop failed: boom');
+    assert.equal(pouring.open(), true);
+
+    const waiting = rig();
+    await split(waiting);
+    await pourStage1(waiting);
+    refuse(waiting, 0x12);
+    waiting.fail = true;
+    await stop(waiting);
+    assert.equal(waiting.toast(), 'Stop failed: boom');
+    assert.equal(waiting.open(), false);
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

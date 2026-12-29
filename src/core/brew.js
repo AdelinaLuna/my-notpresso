@@ -571,6 +571,7 @@ export function createBrew(deps) {
     epoch += 1;
     const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
     setWorkflow(null);
+    const waitingForSlider = !!state.pendingStage2Split?.awaitingSliderCycle;
     state.pendingStage2Split = null;
 
     const stopPayload = new Uint8Array([0x03, 0x06, 0x01, 0x02]);
@@ -584,6 +585,7 @@ export function createBrew(deps) {
     } catch (err) {
       log(`Cancel error: ${err.message}`, 'err');
       toast(state.isConnected ? `Stop failed: ${err.message}` : 'Please connect to the machine first!');
+      if (waitingForSlider) finish({ immediate: true }); // nothing is pouring; otherwise keep Stop on screen
     }
   }
 
