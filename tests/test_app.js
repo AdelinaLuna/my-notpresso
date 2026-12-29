@@ -2658,6 +2658,15 @@ for (const [name, bytes] of [['empty', []], ['zero', [0, 0]], ['501 ml', [1, 0xF
   });
 }
 
+test('Final review: the closing timer of an immediate finish leaves a new brew and its Stop on screen', async () => {
+  const rig = brewRig();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  rig.h.ctx.finishBrewTracking({ immediate: true });
+  await rig.h.ctx.brewPreset('Lungo', 2, 0);
+  await rig.fire(600);
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
