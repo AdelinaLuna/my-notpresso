@@ -2149,15 +2149,14 @@ async function writeDialCupSize() {
     await sleep(1000);
     const volSettled = await probeReadback('Re-select+Readback +1.4s', true);
     const verifiedVol = volSettled !== null ? volSettled : volImmediate;
-    const finalVol = (verifiedVol !== null && verifiedVol >= 10 && verifiedVol <= 500) ? verifiedVol : volMl;
 
-    applyMachineCupTargetVolume(targetIdx, finalVol);
+    if (verifiedVol !== null) applyMachineCupTargetVolume(targetIdx, verifiedVol);
     if (verifiedVol === null) {
       showToast(`Could not confirm that dial ${targetIdx} saved ${volMl} ml.`);
     } else if (verifiedVol !== volMl) {
       showToast(`Dial ${targetIdx} mismatch: sent ${volMl} ml, machine read ${verifiedVol} ml!`);
     } else {
-      showToast(`Saved ${finalVol} ml to rotary dial!`);
+      showToast(`Saved ${volMl} ml to rotary dial!`);
     }
   } catch (err) {
     log(`Cup size write error: ${err.message}`, 'err');

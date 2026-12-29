@@ -2682,6 +2682,17 @@ test('Final review: the closing timer of an immediate finish leaves a new brew a
   assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
 });
 
+test('Final review: a size that could not be read back is not stored on the phone', async () => {
+  const rig = dialRig();
+  rig.h.ctx.applyMachineCupTargetVolume(4, 125);
+  rig.h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  rig.pick(4, 140);
+  await rig.h.ctx.writeDialCupSize();
+  assert.match(rig.el.toast.textContent, /could not confirm/i);
+  assert.equal(JSON.parse(rig.h.storage.get('notpresso_machine_dial_v2'))[4], 125);
+  assert.equal(rig.state.machineDialVolumes[4], 125);
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
