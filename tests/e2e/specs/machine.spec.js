@@ -169,3 +169,17 @@ test('the lockout warning shows on the other tabs too', async ({ page }) => {
     await ui.expectLockoutCountdown(/^(09:5\d|10:00)$/);
   }
 });
+
+// New UI only: each hardness option carries the fH, dH, mg/l and cups figures the Classic dropdown shows.
+test('the water hardness options show the fH, dH, mg/l and cups of each level', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui } = await openApp(page);
+  await ui.goTab('machine');
+  await expect(page.locator('#waterHardness m3e-option')).toHaveText([
+    'Level 0: Very Soft (<5 °fH / <3 °dH / < 50 mg/l) • 4000 cups',
+    'Level 1: Soft (>7 °fH / >4 °dH / > 70 mg/l) • 3000 cups',
+    'Level 2: Medium (>13 °fH / >7 °dH / > 130 mg/l) • 2000 cups',
+    'Level 3: Hard (Default, >25 °fH / >14 °dH / > 250 mg/l) • 1500 cups',
+    'Level 4: Very Hard (>38 °fH / >21 °dH / > 380 mg/l) • 1000 cups',
+  ]);
+});

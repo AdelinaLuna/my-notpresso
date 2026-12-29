@@ -4,11 +4,11 @@
 import { BLE_UUIDS } from './protocol.js';
 
 export const WATER_HARDNESS_INFO = {
-  0: { label: 'Level 0: Very Soft (<5 °fH / <3 °dH)', cups: 4000 },
-  1: { label: 'Level 1: Soft (>7 °fH / >4 °dH)', cups: 3000 },
-  2: { label: 'Level 2: Medium (>13 °fH / >7 °dH)', cups: 2000 },
-  3: { label: 'Level 3: Hard (Default, >25 °fH / >14 °dH)', cups: 1500 },
-  4: { label: 'Level 4: Very Hard (>38 °fH / >21 °dH)', cups: 1000 }
+  0: { label: 'Level 0: Very Soft (<5 °fH / <3 °dH / < 50 mg/l)', cups: 4000 },
+  1: { label: 'Level 1: Soft (>7 °fH / >4 °dH / > 70 mg/l)', cups: 3000 },
+  2: { label: 'Level 2: Medium (>13 °fH / >7 °dH / > 130 mg/l)', cups: 2000 },
+  3: { label: 'Level 3: Hard (Default, >25 °fH / >14 °dH / > 250 mg/l)', cups: 1500 },
+  4: { label: 'Level 4: Very Hard (>38 °fH / >21 °dH / > 380 mg/l)', cups: 1000 }
 };
 
 export const DESCALE_STEPS_DATA = {

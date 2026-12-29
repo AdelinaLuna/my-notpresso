@@ -12,7 +12,7 @@ import { button, card } from '../widgets.js';
 const DRINKS = [[1, 'Espresso'], [2, 'Lungo'], [5, 'Americano'], [0, 'Ristretto'], [4, 'Hot Water'], [7, 'Current custom recipe']];
 const DELAYS = [[60, 'In 1 min'], [300, 'In 5 min'], [900, 'In 15 min'], [1800, 'In 30 min'], [3600, 'In 1 hour'], [7200, 'In 2 hours']];
 const STANDBY = [[540, '9 minutes (default)'], [1800, '30 minutes'], [7200, '2 hours'], [28800, '8 hours']];
-const HARDNESS = ['Very soft', 'Soft', 'Medium', 'Hard (default)', 'Very hard'].map((name, level) => [level, `${level}: ${name}`]);
+const HARDNESS = Object.entries(WATER_HARDNESS_INFO).map(([level, info]) => [Number(level), `${info.label} • ${info.cups} cups`]);
 const SLOTS = Array.from({ length: 10 }, (_, slot) => [slot, slot ? `Slot ${slot}` : 'Slot 0 (latest)']);
 
 const actions = (...buttons) => h('div', { class: 'machine-actions' }, ...buttons);
