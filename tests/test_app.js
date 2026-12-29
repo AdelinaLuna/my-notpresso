@@ -911,6 +911,19 @@ test('Feature [#33]: Settings links to ./next/ as "Switch to Material UI", in th
   assert.match(settings, /<div class="btn-stack">[\s\S]*<a class="btn btn-outline" href="\.\/next\/" style="text-decoration: none;">Switch to Material UI<\/a>[\s\S]*<\/div>/);
 });
 
+test('Feature [#33]: pages.yml queues main runs in one group and grants pages write only to the deploy job', () => {
+  const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
+  const [head, jobs] = wf.split(/\njobs:\n/);
+  assert.ok(head.includes('\npermissions:\n  contents: read\n\n'), 'top level grants contents read only');
+  assert.equal(/pages: write|id-token: write/.test(head), false, 'no top-level pages or id-token grant');
+  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue, other runs get their own group');
+  const [beforeDeploy, deploy] = jobs.split(/\n  deploy:\n/);
+  assert.ok(deploy, 'deploy job exists');
+  assert.ok(deploy.includes('    permissions:\n      contents: read\n      pages: write\n      id-token: write\n'), 'deploy job alone grants pages and id-token write');
+  assert.equal(deploy.includes('concurrency:'), false, 'deploy has no job-level concurrency group');
+  assert.equal(/pages: write|id-token: write/.test(beforeDeploy), false, 'build and test grant no pages or id-token write');
+});
+
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
   const h = createAppHarness();
   assert.equal(h.getState().waterHardnessLevel, 3);
