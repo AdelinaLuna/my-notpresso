@@ -1751,6 +1751,7 @@ function initListeners() {
   if (el.btnJumpToLibrary) el.btnJumpToLibrary.addEventListener('click', () => switchTab('tab-saved'));
   if (el.btnLibAddCustom) el.btnLibAddCustom.addEventListener('click', () => {
     state.editingRecipeId = null;
+    state.editingBloomId = null;
     if (el.btnUpdateCustom) el.btnUpdateCustom.classList.add('hidden');
     if (el.inputCustomRecipeName) el.inputCustomRecipeName.value = '';
     switchTab('tab-custom');
