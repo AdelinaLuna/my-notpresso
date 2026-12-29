@@ -1367,7 +1367,7 @@ function decodeCommandResponse(bytes) {
     finishBrewTracking({ immediate: true });
     el.brewModal.classList.add('hidden');
     if (wasRinse) {
-      updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
+      resetSystemRinseUI();
     }
     if (el.ledTelematicsBanner) {
       el.ledTelematicsBanner.classList.remove('hidden', 'led-state-warn');
@@ -1427,7 +1427,7 @@ function onDisconnected() {
   dismissPostBrewModal();
   if (el.soakControlBox) el.soakControlBox.classList.add('hidden');
   if (el.brewModal) el.brewModal.classList.add('hidden');
-  updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
+  resetSystemRinseUI();
   clearCharacteristicListeners();
   updateConnectionUI();
   log('Disconnected from machine.', 'warn');
@@ -1515,8 +1515,13 @@ function getShortTempLabel(tempCode) {
   return (TEMP_MODES[tempCode] || TEMP_MODES[0]).short;
 }
 
+// Supersedes the previous run: nothing of it may act later.
 function startRun() {
+  if (state.activeWorkflow && state.activeWorkflow.type === 'system-rinse') resetSystemRinseUI();
+  state.activeWorkflow = null;
   state.pendingStage2Split = null;
+  clearInterval(state.soakInterval);
+  el.soakControlBox.classList.add('hidden');
   return ++state.runId;
 }
 
@@ -1526,7 +1531,6 @@ async function brewPreset(drinkName, sizeCode, tempCode) {
     return;
   }
   const runId = startRun();
-  state.activeWorkflow = null;
   state.lastBrewTemp = tempCode & 0xFF;
   const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
   log(`Triggering ${drinkName} (ID: 0x0${sizeCode}, Temp: ${getTempLabel(tempCode)}): ${bytesToHex(payload)}`, 'tx');
@@ -1589,7 +1593,6 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
 
   // If only 1 ingredient is > 0 or both temperatures are identical, run native 1-command recipe:
   if (!splitTemp || coffeeMl === 0 || waterMl === 0 || coffeeTemp === waterTemp) {
-    state.activeWorkflow = null;
     const effectiveTemp = coffeeMl === 0
       ? waterTemp
       : (options.splitTemp === false && options.temp !== undefined ? singleTemp : coffeeTemp);
@@ -1911,13 +1914,17 @@ async function emergencyStop() {
     finishBrewTracking({ immediate: true });
     el.badgeScheduleStatus.textContent = 'Idle';
     if (wasRinse) {
-      updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
+      resetSystemRinseUI();
     }
     showToast('Action cancelled.');
   } catch (err) {
     log(`Cancel error: ${err.message}`, 'err');
     if (hadPendingStage2) finishBrewTracking({ immediate: true }); // nothing left for the modal to wait on
   }
+}
+
+function resetSystemRinseUI() {
+  updateSystemRinseUI('Idle (5 Shots)', 'Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) → Shots 4–5 Hot Water (dedicated water spout).', false);
 }
 
 function updateSystemRinseUI(badgeText, detailText, isRunning) {

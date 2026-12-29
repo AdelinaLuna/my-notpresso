@@ -1936,8 +1936,11 @@ function brewRig() {
   };
   rig.slider = async (...bytes) => {
     for (const b of bytes) h.ctx.handleRawCharacteristicBytes(uuids.CHAR_SLIDER, new Uint8Array([b]));
+    await rig.drain();
+  };
+  // let anything that was launched run its settle and recipe gaps
+  rig.drain = async () => {
     await rig.flush();
-    // let any stage 2 this launched run its settle and recipe gaps
     for (let i = 0; i < 2; i++) {
       for (const t of timers.filter(x => x.ms === 350 || x.ms === 250)) { timers.splice(timers.indexOf(t), 1); t.fn(); }
       await rig.flush();
@@ -2194,6 +2197,69 @@ for (const [name, start] of Object.entries(NEW_STARTS)) {
     assert.deepEqual(rig.txs, expected);
   });
 }
+
+// A brew finishing on the machine (scheduled or machine-button), then any countdown it armed.
+async function laterBrewFinishes(rig) {
+  rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  rig.h.ctx.handleWorkflowStatusUpdate(4, 2, true);
+  await rig.drain();
+  await tickSeconds(rig, 30);
+}
+
+async function tickSeconds(rig, n) {
+  for (let i = 0; i < n; i++) {
+    for (const t of Array.from(rig.h.activeIntervals.values())) if (t.ms === 1000) t.fn();
+    await rig.drain();
+  }
+}
+
+const SUPERSEDERS = {
+  schedule: c => c.scheduleHardwareBrew(),
+  'top-up': c => c.triggerPostBrewTopUp('water')
+};
+
+for (const first of ['split', 'water-pause', 'bloom']) {
+  for (const [second, supersede] of Object.entries(SUPERSEDERS)) {
+    test(`Stop safety: ${second} inside the ${first} gap leaves nothing of that run behind`, async () => {
+      const rig = brewRig();
+      rig.el.selectScheduleDrink.value = '2';
+      rig.el.selectScheduleDelay.value = '600';
+      const a = GAP_STARTS[first](rig.h.ctx);
+      await rig.flush();
+      const b = supersede(rig.h.ctx);
+      await rig.fire(250);
+      await a;
+      await b;
+      const expected = rig.txs.slice();
+      await laterBrewFinishes(rig);
+      assert.deepEqual(rig.txs, expected);
+      assert.equal(rig.el.soakControlBox.classList.contains('hidden'), true);
+    });
+  }
+}
+
+test('Stop safety: an old soak countdown does not fire phase 2 of a new bloom', async () => {
+  const rig = brewRig();
+  const a = rig.h.ctx.startTwoStageBloomMacro(30, 3, 80, 0);
+  await rig.fire(250);
+  await a;
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  await rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false); // 3 s countdown armed
+  const b = rig.h.ctx.startTwoStageBloomMacro(30, 30, 80, 0);
+  await rig.fire(250);
+  await b;
+  const expected = rig.txs.slice();
+  await tickSeconds(rig, 3);
+  assert.deepEqual(rig.txs, expected);
+});
+
+test('Stop safety: superseding a rinse resets its UI', async () => {
+  const rig = brewRig();
+  await rig.h.ctx.startSystemRinseWorkflow();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  assert.equal(rig.el.btnStartSystemRinse.disabled, false);
+  assert.equal(rig.el.badgeRinseStatus.textContent, 'Idle (5 Shots)');
+});
 
 // Execute all tests sequentially
 let passed = 0;
