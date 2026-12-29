@@ -519,6 +519,44 @@ export default function register(test, createAppHarness) {
     }
   });
 
+  test('Fix: a double tap starts a preset or a rinse once, and a start after it works again', async () => {
+    const r = rig();
+    const { ctx } = r.h;
+    await Promise.all([ctx.executePresetDrink('espresso', false), ctx.executePresetDrink('espresso', false)]);
+    assert.deepEqual(r.writes(), ['03050704000000000001']);
+    await ctx.brewPreset('Espresso', 1, 0);
+    assert.equal(r.writes().length, 2);
+
+    const rinse = rig();
+    await Promise.all([rinse.h.ctx.startSystemRinseWorkflow(), rinse.h.ctx.startSystemRinseWorkflow()]);
+    assert.equal(rinse.writes().length, 1);
+  });
+
+  test('Fix: a double tap sends a recipe and its brew once, and Stop frees the next start', async () => {
+    for (const start of [
+      (ctx) => ctx.brewCustomRecipe(40, 0),
+      (ctx) => ctx.startWaterPauseSoakWorkflow(40, 60, 130, 2),
+      (ctx) => ctx.startTwoStageBloomMacro(40, 60, 130, 2),
+      (ctx) => ctx.scheduleHardwareBrew()
+    ]) {
+      const r = rig();
+      r.el.selectScheduleDrink.value = '7';
+      r.el.selectScheduleDelay.value = '900';
+      const release = hold(r, 250);
+      const taps = [start(r.h.ctx), start(r.h.ctx)];
+      await r.settle();
+      assert.equal(r.writes().length, 1, 'one recipe before the gap');
+      await stop(r);
+      r.trace.length = 0;
+      taps.push(start(r.h.ctx)); // the cancelled start no longer blocks
+      await r.settle();
+      assert.equal(r.writes().length, 1, 'the start after Stop is sent');
+      await release();
+      await Promise.all(taps);
+      assert.equal(r.writes().filter((w) => w.startsWith('030507')).length, 1);
+    }
+  });
+
   // The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
   test('Brew [#39]: brew.js and drinks.js import everything they use from other core modules', () => {
     const read = (name) => fs.readFileSync(new URL(`../src/core/${name}`, import.meta.url), 'utf8');

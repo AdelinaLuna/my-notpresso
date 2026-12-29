@@ -76,12 +76,18 @@ export function createBrew(deps) {
     }
   }
 
-  // Every start the user asks for goes through here. A stage 2 left over from an earlier drink would
-  // otherwise take this one's slider-cycle refusal.
+  // Every start the user asks for goes through here. One is sent at a time, so a double tap sends once.
+  // A stage 2 left over from an earlier drink would otherwise take this one's slider-cycle refusal.
+  let startingEpoch = -1;
   const asStart = (run) => async (...args) => {
-    if (!connected()) return;
+    if (!connected() || startingEpoch === epoch) return; // a cancelled start no longer blocks
+    const mine = startingEpoch = epoch;
     state.pendingStage2Split = null;
-    return run(guard(), ...args);
+    try {
+      return await run(guard(), ...args);
+    } finally {
+      if (mine === epoch) startingEpoch = -1;
+    }
   };
 
   // --- Sheet ---
