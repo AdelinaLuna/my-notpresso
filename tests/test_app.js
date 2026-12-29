@@ -2000,6 +2000,178 @@ test('Stop safety: Stop with a failing abort write still cancels Stage 2 and clo
   assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
 });
 
+// The four flows that sit in the 250 ms recipe-to-brew gap, plus the top-up.
+const GAP_STARTS = {
+  custom: c => c.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 2 }),
+  split: c => c.brewCustomRecipe(40, 110, { coffeeTemp: 2, waterTemp: 1 }),
+  'water-pause': c => c.startWaterPauseSoakWorkflow(30, 30, 110, 0),
+  bloom: c => c.startTwoStageBloomMacro(30, 30, 80, 0),
+  'top-up': c => c.triggerPostBrewTopUp('water')
+};
+
+function assertNoLateUi(rig) {
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true, 'modal must stay closed');
+  assert.equal(rig.el.soakControlBox.classList.contains('hidden'), true, 'soak box must stay hidden');
+  assert.equal(rig.state.isBrewing, false);
+  assert.doesNotMatch(rig.el.toast.textContent, /error/i);
+}
+
+function resetBrewUi(rig) {
+  rig.el.brewModal.classList.add('hidden');
+  rig.el.soakControlBox.classList.add('hidden');
+}
+
+for (const [name, start] of Object.entries(GAP_STARTS)) {
+  test(`Stop safety: Stop in the 250 ms gap sends no brew (${name})`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    await rig.h.ctx.emergencyStop();
+    await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 2);
+    assert.match(rig.txs[0], /^011008/);
+    assert.equal(rig.txs[1], ABORT_HEX);
+    assertNoLateUi(rig);
+  });
+}
+
+test('Stop safety: rejected command in the 250 ms gap sends no brew', async () => {
+  const rig = brewRig();
+  resetBrewUi(rig);
+  const p = GAP_STARTS['water-pause'](rig.h.ctx);
+  await rig.flush();
+  rig.h.ctx.decodeCommandResponse(new Uint8Array([0xC3, 0x05, 0x02, 0x36, 0x00, ...new Array(15).fill(0)]));
+  await rig.fire(250);
+  await p;
+  assert.equal(rig.txs.length, 1);
+  assertNoLateUi(rig);
+});
+
+for (const reconnect of [false, true]) {
+  test(`Stop safety: disconnect${reconnect ? ' and reconnect' : ''} in the 250 ms gap sends no brew`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    const p = GAP_STARTS.bloom(rig.h.ctx);
+    await rig.flush();
+    rig.h.ctx.onDisconnected();
+    if (reconnect) {
+      rig.state.isConnected = true;
+      rig.state.characteristics.set(rig.uuids.CHAR_COMMAND, {});
+    }
+    await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 1);
+    assertNoLateUi(rig);
+  });
+}
+
+for (const hexPrefix of ['011008', '030507']) {
+  test(`Stop safety: a write that fails after Stop shows no error toast (${hexPrefix})`, async () => {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    let release;
+    rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+      const hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      rig.txs.push(hex);
+      if (!hex.startsWith(hexPrefix)) return Promise.resolve();
+      return new Promise((_res, rej) => { release = () => rej(new Error('GATT disconnected')); });
+    };
+    const p = GAP_STARTS.custom(rig.h.ctx);
+    if (hexPrefix === '030507') await rig.fire(250);
+    await rig.flush();
+    await rig.h.ctx.emergencyStop();
+    release();
+    await p;
+    assertNoLateUi(rig);
+  });
+}
+
+test('Stop safety: Stop while the brew write is in flight does not reopen the modal', async () => {
+  for (const start of [GAP_STARTS.custom, c => c.brewPreset('Espresso', 1, 0)]) {
+    const rig = brewRig();
+    resetBrewUi(rig);
+    let release;
+    rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+      if (bytes[0] !== 0x03 || bytes[1] !== 0x05) return Promise.resolve();
+      return new Promise(res => { release = res; });
+    };
+    const p = start(rig.h.ctx);
+    await rig.flush();
+    if (!release) await rig.fire(250);
+    await rig.h.ctx.emergencyStop();
+    release();
+    await p;
+    assertNoLateUi(rig);
+  }
+});
+
+test('Stop safety: Stop in the 350 ms stage 2 settle sends nothing', async () => {
+  const rig = brewRig();
+  await startSplit(rig);
+  await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+  const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+  await rig.flush();
+  await rig.h.ctx.emergencyStop();
+  await rig.fire(600);
+  await rig.fire(350);
+  assert.deepEqual(rig.txs, [...SPLIT_HEX.slice(0, 2), ABORT_HEX]);
+  await p;
+  assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
+});
+
+for (const restart of [false, true]) {
+  test(`Stop safety: Stop in the 400 ms rinse gap${restart ? ', then a new rinse,' : ''} sends no stale shot`, async () => {
+    const rig = brewRig();
+    await rig.h.ctx.startSystemRinseWorkflow();
+    await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
+    const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
+    await rig.flush();
+    await rig.h.ctx.emergencyStop();
+    if (restart) await rig.h.ctx.startSystemRinseWorkflow();
+    const expected = rig.txs.slice();
+    await rig.fire(400);
+    await p;
+    assert.deepEqual(rig.txs, expected);
+  });
+}
+
+for (const drink of ['2', '7']) {
+  test(`Stop safety: Stop around the scheduled brew sends no schedule after abort (drink ${drink})`, async () => {
+    const rig = brewRig();
+    rig.el.selectScheduleDrink.value = drink;
+    rig.el.selectScheduleDelay.value = '600';
+    let release;
+    if (drink !== '7') {
+      // no gap for a preset: hold the schedule write itself
+      rig.h.ctx.writeBleCharacteristic = (_uuid, bytes) => {
+        rig.txs.push(String(bytes[1]));
+        return bytes[1] === 0x05 ? new Promise(res => { release = res; }) : Promise.resolve();
+      };
+    }
+    const p = rig.h.ctx.scheduleHardwareBrew();
+    await rig.flush();
+    await rig.h.ctx.emergencyStop();
+    if (release) release(); else await rig.fire(250);
+    await p;
+    assert.equal(rig.txs.length, 2);
+    assert.equal(rig.el.badgeScheduleStatus.textContent, 'Idle');
+    assert.doesNotMatch(rig.el.toast.textContent, /Scheduled|error/i);
+  });
+}
+
+test('Stop safety: a new start replaces one still in its 250 ms gap', async () => {
+  const rig = brewRig();
+  const first = GAP_STARTS.custom(rig.h.ctx);
+  await rig.flush();
+  await rig.h.ctx.brewPreset('Espresso', 1, 0);
+  await rig.fire(250);
+  await first;
+  assert.deepEqual(rig.txs.map(t => t.slice(0, 6)), ['011008', '030507']);
+  assert.equal(rig.el.brewModalTitle.textContent, 'Brewing Espresso');
+});
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;

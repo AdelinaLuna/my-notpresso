@@ -150,6 +150,7 @@ const state = {
   postBrewInterval: null,
   postBrewRemainingSec: 0,
   activeWorkflow: null, // null | 'two-stage-split' | 'water-pause-soak' | 'two-stage-bloom' | 'system-rinse'
+  runId: 0, // bumped by Stop, rejection, disconnect and each new start; waiting code sends nothing once it changes
   workflowStage: 0,
   soakInterval: null,
   soakRemainingSec: 0,
@@ -1358,6 +1359,7 @@ function decodeCommandResponse(bytes) {
   const rejectCommand = (reason) => {
     log(`[06aa3a52 Command Rejected] ${reason} (${hex})`, 'err');
     const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
+    state.runId++;
     state.activeWorkflow = null;
     state.pendingStage2Split = null;
     clearInterval(state.soakInterval);
@@ -1409,6 +1411,7 @@ async function disconnectBle() {
 }
 
 function onDisconnected() {
+  state.runId++;
   if (!state.isConnected && !state.isScanning && !state.isBrewing && !state.activeWorkflow && state.characteristics.size === 0) {
     return;
   }
@@ -1512,11 +1515,16 @@ function getShortTempLabel(tempCode) {
   return (TEMP_MODES[tempCode] || TEMP_MODES[0]).short;
 }
 
+function startRun() {
+  return ++state.runId;
+}
+
 async function brewPreset(drinkName, sizeCode, tempCode) {
   if (!state.isConnected) {
     showToast('Please connect to the machine first!');
     return;
   }
+  const runId = startRun();
   state.activeWorkflow = null;
   state.lastBrewTemp = tempCode & 0xFF;
   const payload = buildProgrammedBrewPayload(sizeCode, tempCode, 0);
@@ -1524,26 +1532,38 @@ async function brewPreset(drinkName, sizeCode, tempCode) {
 
   try {
     await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, payload);
+    if (runId !== state.runId) return;
     startBrewTracking(`Brewing ${drinkName}`, `Temperature: ${getTempLabel(tempCode)}`, calculateBrewDuration(sizeCode));
   } catch (err) {
+    if (runId !== state.runId) return;
     log(`Brew error: ${err.message}`, 'err');
     showToast(`Brew error: ${err.message}`);
   }
 }
 
+// Resolves false when the run was cancelled: the caller must then leave the UI alone.
 async function sendSingleStageCustomBrew(coffeeMl, waterMl, tempCode, sequence, titleLabel) {
+  const runId = state.runId;
   state.lastBrewTemp = tempCode & 0xFF;
   const recipePayload = buildSetRecipePayload(coffeeMl, waterMl, sequence);
   log(`writeRecipe [Coffee ${coffeeMl}ml, Water ${waterMl}ml, ${sequence}]: ${bytesToHex(recipePayload)}`, 'tx');
-  await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, recipePayload);
-  await sleep(250);
+  try {
+    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, recipePayload);
+    await sleep(250);
+    if (runId !== state.runId) return false;
 
-  const execPayload = buildProgrammedBrewPayload(0x07, tempCode, 0);
-  log(`writeBrewWithTemperatureNow (0x07, ${getTempLabel(tempCode)}): ${bytesToHex(execPayload)}`, 'tx');
-  await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, execPayload);
+    const execPayload = buildProgrammedBrewPayload(0x07, tempCode, 0);
+    log(`writeBrewWithTemperatureNow (0x07, ${getTempLabel(tempCode)}): ${bytesToHex(execPayload)}`, 'tx');
+    await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, execPayload);
+    if (runId !== state.runId) return false;
+  } catch (err) {
+    if (runId !== state.runId) return false;
+    throw err;
+  }
 
   const estDuration = Math.max(15, Math.round((coffeeMl + waterMl) * 0.33));
   startBrewTracking(titleLabel || `Brewing Custom (${coffeeMl}ml + ${waterMl}ml)`, `Temp: ${getTempLabel(tempCode)} • ${sequence === 'water-first' ? 'Water → Coffee' : 'Coffee → Water'}`, estDuration);
+  return true;
 }
 
 /**
@@ -1559,6 +1579,7 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
     return;
   }
 
+  startRun();
   const sequence = options.seq || state.customSequence || 'coffee-first';
   const singleTemp = options.temp !== undefined ? options.temp : state.customTemp;
   const coffeeTemp = options.coffeeTemp !== undefined ? options.coffeeTemp : state.customCoffeeTemp;
@@ -1599,7 +1620,7 @@ async function brewCustomRecipe(coffeeMl, waterMl, options = {}) {
 
   log(`Starting 2-Stage Split-Temp Brew: [${stage1.label}] -> [${stage2.label}]`, 'info');
   try {
-    await sendSingleStageCustomBrew(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label);
+    if (!await sendSingleStageCustomBrew(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label)) return;
     el.brewModalSub.textContent = `Next up automatically: ${stage2.label}`;
   } catch (err) {
     state.activeWorkflow = null;
@@ -1615,6 +1636,7 @@ async function startWaterPauseSoakWorkflow(phase1Ml, waitSec, phase2Ml, tempCode
     return;
   }
 
+  startRun();
   const phase1Sec = Math.max(5, Math.round(phase1Ml / 3.4));
   state.activeWorkflow = {
     type: 'water-pause-soak',
@@ -1628,13 +1650,14 @@ async function startWaterPauseSoakWorkflow(phase1Ml, waitSec, phase2Ml, tempCode
 
   log(`Starting In-Chamber Water-Pause Soak: Phase 1 (~${phase1Ml}ml / ~${phase1Sec}s) -> ${waitSec}s Soak -> ${phase2Ml}ml Flush`, 'info');
   try {
-    await sendSingleStageCustomBrew(
+    const sent = await sendSingleStageCustomBrew(
       phase2Ml,
       0,
       tempCode,
       'coffee-first',
       `Phase 1: Wetting Capsule (${phase1Ml} ml target)`
     );
+    if (!sent) return;
     el.soakControlBox.classList.remove('hidden');
     el.soakTimerDisplay.textContent = formatMmSs(waitSec);
     el.brewModalSub.textContent = `At ~${phase1Ml} ml (~${phase1Sec}s), lift water tank 1 cm (or let low water run out) to pause chamber!`;
@@ -1651,6 +1674,7 @@ async function startTwoStageBloomMacro(phase1Ml, waitSec, phase2Ml, tempCode) {
     return;
   }
 
+  startRun();
   state.activeWorkflow = {
     type: 'two-stage-bloom',
     stage: 1,
@@ -1664,13 +1688,14 @@ async function startTwoStageBloomMacro(phase1Ml, waitSec, phase2Ml, tempCode) {
 
   log(`Starting 2-Stage Bloom/Clean Macro: ${phase1Ml}ml -> ${waitSec}s Wait -> ${phase2Ml}ml`, 'info');
   try {
-    await sendSingleStageCustomBrew(
+    const sent = await sendSingleStageCustomBrew(
       phase1Ml,
       0,
       tempCode,
       'coffee-first',
       `Stage 1/2: Pulling ${phase1Ml} ml (${getTempLabel(tempCode)})`
     );
+    if (!sent) return;
     el.soakControlBox.classList.remove('hidden');
     el.soakTimerDisplay.textContent = formatMmSs(waitSec);
     el.brewModalSub.textContent = `After ${phase1Ml} ml finishes, ${waitSec}s countdown will start automatically.`;
@@ -1756,10 +1781,12 @@ async function launchSplitTempStage2(wf, withSettleDelay = false) {
   const s2 = wf.stage2;
   state.activeWorkflow = null;
   state.pendingStage2Split = wf;
+  const runId = state.runId;
   try {
     log(`Launching Stage 2 (${withSettleDelay ? 'READY transition' : 'fallback timer'}): ${s2.label}`, 'info');
     if (withSettleDelay) {
       await sleep(350);
+      if (runId !== state.runId) return;
     }
     await sendSingleStageCustomBrew(s2.coffeeMl, s2.waterMl, s2.temp, 'coffee-first', s2.label);
   } catch (err) {
@@ -1830,6 +1857,7 @@ async function scheduleHardwareBrew() {
   }
   const drinkCode = parseInt(el.selectScheduleDrink.value, 10);
   const delaySec = parseInt(el.selectScheduleDelay.value, 10);
+  const runId = startRun();
 
   try {
     if (drinkCode === 7) {
@@ -1837,14 +1865,17 @@ async function scheduleHardwareBrew() {
       log(`Loading custom recipe before scheduling: ${bytesToHex(recipePayload)}`, 'tx');
       await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, recipePayload);
       await sleep(250);
+      if (runId !== state.runId) return;
     }
 
     const schedPayload = buildProgrammedBrewPayload(drinkCode, state.selectedTemp, delaySec);
     log(`Scheduling hardware brew in ${delaySec}s (03 05 07 04): ${bytesToHex(schedPayload)}`, 'tx');
     await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, schedPayload);
+    if (runId !== state.runId) return;
     el.badgeScheduleStatus.textContent = `In ${Math.round(delaySec / 60)}m`;
     showToast(`Scheduled brew on machine in ${Math.round(delaySec / 60)} min!`);
   } catch (err) {
+    if (runId !== state.runId) return;
     log(`Schedule error: ${err.message}`, 'err');
     showToast(`Schedule error: ${err.message}`);
   }
@@ -1866,6 +1897,7 @@ async function readScheduledBrew() {
 async function emergencyStop() {
   const wasRinse = !!(state.activeWorkflow && state.activeWorkflow.type === 'system-rinse');
   state.activeWorkflow = null;
+  state.runId++;
   const hadPendingStage2 = !!state.pendingStage2Split;
   state.pendingStage2Split = null;
   clearInterval(state.soakInterval);
@@ -1903,6 +1935,7 @@ async function startSystemRinseWorkflow() {
     showToast('Close the capsule slider (with no capsule inside) before rinsing!');
     return;
   }
+  startRun();
   state.activeWorkflow = {
     type: 'system-rinse',
     stepIndex: 0,
@@ -1923,10 +1956,13 @@ async function executeCurrentSystemRinseStep() {
   updateSystemRinseUI(`Step ${s.step} / ${wf.totalSteps}`, `Running ${s.label}...`, true);
   const payload = buildProgrammedBrewPayload(s.sizeCode, s.tempCode, 0);
   log(`System Rinse [${s.step}/${wf.totalSteps}] ${s.label}: ${bytesToHex(payload)}`, 'tx');
+  const runId = state.runId;
   try {
     await writeBleCharacteristic(BLE_UUIDS.CHAR_COMMAND, payload);
+    if (runId !== state.runId) return;
     startBrewTracking(`System Rinse (${s.step}/${wf.totalSteps})`, s.label, calculateBrewDuration(s.sizeCode));
   } catch (err) {
+    if (runId !== state.runId) return;
     log(`System rinse error at step ${s.step}: ${err.message}`, 'err');
     state.activeWorkflow = null;
     updateSystemRinseUI('Error', `System rinse halted at step ${s.step}: ${err.message}`, false);
@@ -1940,7 +1976,9 @@ async function advanceOrFinishSystemRinse(wf) {
     wf.advancing = true;
     wf.stepIndex += 1;
     log(`System Rinse step complete. Advancing to shot ${wf.stepIndex + 1}/${wf.totalSteps}...`, 'info');
+    const runId = state.runId;
     await sleep(400);
+    if (runId !== state.runId) return;
     await executeCurrentSystemRinseStep();
     return;
   }
@@ -2347,6 +2385,7 @@ async function triggerPostBrewTopUp(kind) {
   if (el.postBrewBox) el.postBrewBox.classList.add('hidden');
   if (el.btnStopBrew) el.btnStopBrew.classList.remove('hidden');
 
+  startRun();
   const temp = state.lastBrewTemp ?? 0;
   try {
     if (kind === 'water') {
