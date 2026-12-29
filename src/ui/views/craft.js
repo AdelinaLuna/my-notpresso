@@ -267,7 +267,8 @@ export function mount(root, ctx) {
     title: 'Cleaning capsules',
     intro: 'Dissolve, soak, then flush one cleaning capsule.',
     templates: [['cleaning', 'Standard cycle']],
-    defaultName: 'Cleaning Capsule Cycle'
+    defaultName: 'Cleaning Capsule Cycle',
+    extra: methods()
   });
   root.append(builder.element, bloom.element, cleaning.element);
 

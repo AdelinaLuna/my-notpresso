@@ -258,3 +258,16 @@ test('a rename made in Saved survives the next save in Craft', async ({ page }) 
     expect(await names()).not.toContain(name);
   }
 });
+
+// New UI only: the cleaning card explains the same capsule methods as the bloom card.
+test('the cleaning card has the same keeping-the-capsule panel as the bloom card', async ({ page }) => {
+  test.skip(test.info().project.metadata.ui !== 'next', 'new UI only');
+  const { ui } = await openApp(page);
+  await ui.goTab('custom');
+  for (const which of ['bloom', 'cleaning']) {
+    const panel = page.locator(`.craft-cycle[data-cycle="${which}"] m3e-expansion-panel`);
+    await expect(panel).toHaveCount(1);
+    await expect(panel).toContainText('Keeping the same capsule');
+    await expect(panel.locator('.craft-methods li')).toHaveCount(2);
+  }
+});
