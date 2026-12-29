@@ -1,4 +1,4 @@
-// Release 0.15.0: equals APP_VERSION so each release changes this file, else installed apps never update.
+// Release 1.0.0: equals APP_VERSION so each release changes this file, else installed apps never update.
 const SW_VERSION = (self.location && self.location.search && self.location.search.replace(/^\?v=/, '')) || 'app';
 const CACHE_NAME = `notpresso-next-v${SW_VERSION}`;
 // Everything the app shell loads (classic.html and app.js are a porting reference, not precached).

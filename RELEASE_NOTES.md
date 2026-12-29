@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v1.0.0`** — A new **Material UI** with four tabs (Brew, Craft, Saved, Machine), Auto, Light and Dark themes, temperature picks that read **Warm ~80°C / Hot ~85°C / Max ~90°C** where they fit, and optional drink icons with a brew animation. Saved recipes, dial sizes and the auth key are kept, and the Classic UI stays one tap away in Settings.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.15`** — The M3 component test page (`/m3e-test.html`) shows nav bar icons, keeps its theme and slider value across reloads, closes its bottom sheet on Android Back, keeps the sheet's last item above the bottom toolbar, and fits its nav bar on 360px and 412px screens (the page no longer scrolls sideways).
 - **`v0.14.14`** — Force-refresh (logo hold) and Service Worker updates no longer wipe the offline cache or registration of the upcoming `/next/` UI.
@@ -40,6 +41,13 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v1.0.0` — `2026-12-29`
+- **`index.html`, `src/ui/`, `vendor/m3e/`**: New Material 3 Expressive shell and views built on `@m3e/web`, with an active brew sheet, hold-and-drag recipe reorder, Settings and BLE log sheets, and the in-app manual.
+- **`src/core/`**: Protocol, storage, Bluetooth, brewing and dial logic moved into DOM-free ES modules that both UIs use.
+- **Fixes**: A Stop that fails as stage 2 launches closes the brew sheet; offline descale preparation names the water hardness picked on Machine; Classic and Material UI link to each other.
+- **`sw.js`, `manifest.json`**: The shell and the manual are precached for offline use.
+- **Verification**: Node byte tests, Python tests and Playwright on phone and cover-screen sizes, against a fake machine.
 
 ### `v0.15.0` — `2026-12-29`
 - **`src/core/brew.js`, `app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
