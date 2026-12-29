@@ -51,6 +51,20 @@ test('faults stay visible on every tab', async ({ page }) => {
   await expect(page.locator('#appBar')).toHaveAttribute('data-health', 'ok');
 });
 
+test('the top bar follows stock and threshold writes', async ({ page }) => {
+  const { ui } = await openApp(page);
+  await ui.connect();
+  await navItem(page, 'machine').click();
+  await ui.setStock(5);
+  await ui.expectMachineState('Ready (Stock Low)');
+  await ui.setStockThreshold(2);
+  await ui.expectMachineState('Ready');
+  await ui.setStockThreshold(20);
+  await ui.expectMachineState('Ready (Stock Low)');
+  await ui.disableStock();
+  await ui.expectMachineState('Ready');
+});
+
 test('the connect button disconnects again', async ({ page }) => {
   const { ui } = await openApp(page);
   await ui.connect();

@@ -15,13 +15,19 @@ export function stepCapsules(text, stored, delta) {
   return Math.max(0, Math.min(1000, (Number.isNaN(typed) ? (stored || 0) : typed) + delta));
 }
 
+export function isStockLow(state) {
+  const count = state.capsuleStock;
+  const threshold = state.capsuleStockThreshold;
+  return count !== null && (count === 0 || state.capsuleStockLow || (threshold !== null && count <= threshold));
+}
+
 // level: '' (tracking off), 'empty', 'low' or 'ok'.
 export function stockDisplay(state) {
   const count = state.capsuleStock;
   const threshold = state.capsuleStockThreshold;
   if (count === null) return { counter: 'Disabled', badge: 'Tracking Off', level: '', pct: 0 };
   if (count === 0) return { counter: '0 caps (LED ON)', badge: '0 left • LED ON', level: 'empty', pct: 0 };
-  const low = (threshold !== null && count <= threshold) || state.capsuleStockLow;
+  const low = isStockLow(state);
   const scaleMax = Math.max(100, (threshold || 0) * 4, count);
   return {
     counter: `${count} caps`,

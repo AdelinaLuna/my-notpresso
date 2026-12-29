@@ -137,13 +137,19 @@ function stockCard(ctx, io, showPairingStock) {
     if (!io.connected()) return;
     const typed = clampCapsules(count.value, 0);
     count.value = typed;
-    if (await io.writeStock(typed)) stockChanged(false);
+    if (!await io.writeStock(typed)) return;
+    stockChanged(false);
+    ctx.emit('stock');
   }
   async function disable() {
-    if (await io.disableStock()) stockChanged(true);
+    if (!await io.disableStock()) return;
+    stockChanged(true);
+    ctx.emit('stock');
   }
   async function saveThreshold() {
-    if (await io.writeThreshold(clampCapsules(limit.value, 10))) renderThreshold(true);
+    if (!await io.writeThreshold(clampCapsules(limit.value, 10))) return;
+    renderThreshold(true);
+    ctx.emit('stock');
   }
   const step = (delta) => button(delta > 0 ? `+${delta}` : `−${-delta}`,
     () => { count.value = stepCapsules(count.value, state.capsuleStock, delta); }, 'tonal',

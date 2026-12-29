@@ -11,6 +11,7 @@
 //                 ('status', 'slider', 'command-response', 'schedule', ...)
 //   'dial'        a dial cup size was read on connect; preset defaults changed
 //   'recipes'     the saved library changed (emitted by ctx.saveRecipes)
+//   'stock'       the machine took a capsule stock or low-stock threshold write
 //   'brew'        ctx.brew.view changed
 //   'rinse'       ctx.brew.rinse changed
 //   'rejected'    reason text: the machine refused a command (already shown as a snackbar)

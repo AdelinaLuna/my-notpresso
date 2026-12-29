@@ -62,6 +62,7 @@ function renderStatus() {
 }
 ctx.on('connection', renderStatus);
 ctx.on('value', renderStatus);
+ctx.on('stock', renderStatus); // a write changes the stock without a value arriving
 renderStatus();
 byId('btnConnect').addEventListener('click', () => ctx.toggleConnection());
 
