@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v0.15.1`** — Try the new **Material UI** beside this app: **Settings → Switch to Material UI**. This app stays as it is; both use the same saved recipes, dial sizes and auth key. Each keeps its own offline copy.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.13`** — Shows a live 10-minute countdown after emptying the system (the machine is blocked by hardware) and adds an Emptying System / Frost Protection guide.
 - **`v0.14.12`** — Auth Key extractor writes a safer `.env` file from backup values.
@@ -38,6 +39,11 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v0.15.1` — `2026-12-30`
+- **`sw.js`, `app.js` (offline cache)**: The service worker and the logo-hold update leave the `/next/` offline cache and registration alone, and `/next/` requests pass through.
+- **`index.html`**: Settings links to the Material UI at `./next/`.
+- **`.github/workflows/pages.yml`**: Pages publishes `main` at `/` and `ui-rework` at `/next/`, only after both pass their tests. Main runs deploy in order, and only the deploy job can publish. After a `ui-rework` change, run `gh workflow run pages.yml --ref main`.
 
 ### `v0.15.0` — `2026-12-29`
 - **`app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
