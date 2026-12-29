@@ -819,20 +819,86 @@ test('Regression [#10 & #12]: No flutter_src / dead stubs; delegated listeners d
   // Verify Service Worker offline fallback behavior
   const swListeners = {};
   const swCtx = {
-    self: { addEventListener: (ev, fn) => { swListeners[ev] = fn; } },
+    self: {
+      registration: { scope: 'https://example.test/my-notpresso/' },
+      addEventListener: (ev, fn) => { swListeners[ev] = fn; }
+    },
     caches: { match: async (req) => (req === './index.html' ? { ok: true, kind: 'html' } : undefined) },
     fetch: async () => { throw new Error('offline'); },
-    Response: { error: () => ({ ok: false, kind: 'net-err' }) }
+    Response: { error: () => ({ ok: false, kind: 'net-err' }) },
+    URL
   };
   vm.createContext(swCtx);
   vm.runInContext(SW_JS, swCtx);
 
   let pNav;
-  await swListeners.fetch({ request: { mode: 'navigate' }, respondWith: p => { pNav = p; } });
+  await swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/', mode: 'navigate' }, respondWith: p => { pNav = p; } });
   assert.equal((await pNav).kind, 'html');
   let pAsset;
-  await swListeners.fetch({ request: { mode: 'no-cors' }, respondWith: p => { pAsset = p; } });
+  await swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/app.js', mode: 'no-cors' }, respondWith: p => { pAsset = p; } });
   assert.equal((await pAsset).kind, 'net-err');
+});
+
+test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch passes /next/ requests through', async () => {
+  const deleted = [];
+  const swListeners = {};
+  const swCtx = {
+    self: {
+      registration: { scope: 'https://example.test/my-notpresso/' },
+      addEventListener: (ev, fn) => { swListeners[ev] = fn; },
+      clients: { claim: () => {} }
+    },
+    caches: {
+      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14', 'notpresso-vapp'],
+      delete: async (k) => { deleted.push(k); return true; },
+      match: async () => undefined
+    },
+    fetch: async () => { throw new Error('offline'); },
+    Response: { error: () => ({ ok: false, kind: 'net-err' }) },
+    URL
+  };
+  vm.createContext(swCtx);
+  vm.runInContext(SW_JS, swCtx);
+
+  let activated = null;
+  swListeners.activate({ waitUntil: p => { activated = p; } });
+  await activated;
+  assert.deepEqual(deleted, ['notpresso-v0.14.12']);
+
+  let responded = false;
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/', mode: 'navigate' }, respondWith: () => { responded = true; } });
+  assert.equal(responded, false, '/next/ navigation must not be answered from the classic cache');
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/app.js', mode: 'no-cors' }, respondWith: () => { responded = true; } });
+  assert.equal(responded, false, '/next/ assets must not be answered from the classic cache');
+});
+
+test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpresso-next-* caches', async () => {
+  const unregistered = [];
+  const deletedCaches = [];
+  const h = createAppHarness({
+    navigator: {
+      serviceWorker: {
+        register: async () => {},
+        getRegistrations: async () => [
+          { scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered.push('classic'); return true; } },
+          { scope: 'https://example.test/my-notpresso/next/', unregister: async () => { unregistered.push('next'); return true; } }
+        ]
+      }
+    }
+  });
+  h.ctx.caches = {
+    keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14'],
+    delete: async (k) => { deletedCaches.push(k); return true; }
+  };
+  h.ctx.location = {
+    pathname: '/my-notpresso/',
+    replace: () => {}
+  };
+
+  await h.ctx.forceAppCacheUpdate();
+
+  assert.deepEqual(unregistered, ['classic']);
+  assert.deepEqual(deletedCaches, ['notpresso-v0.14.12']);
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
@@ -1052,7 +1118,7 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
     navigator: {
       serviceWorker: {
         register: async () => {},
-        getRegistrations: async () => [{ unregister: async () => { unregistered++; return true; } }]
+        getRegistrations: async () => [{ scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered++; return true; } }]
       }
     }
   });

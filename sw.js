@@ -22,7 +22,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys.filter((key) => key !== CACHE_NAME && !key.startsWith('notpresso-next-')).map((key) => caches.delete(key))
       );
     })
   );
@@ -30,6 +30,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  // Leave /next/ to the network so this SW never serves the classic page there.
+  if (new URL(event.request.url).pathname.startsWith(new URL('./next/', self.registration.scope).pathname)) return;
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((response) => {
       return response || fetch(event.request).catch(() => {
