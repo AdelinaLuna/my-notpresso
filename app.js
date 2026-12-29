@@ -1318,8 +1318,10 @@ function handleRawCharacteristicBytes(uuid, bytes) {
         ? state.lastCupTargetIdx
         : parseInt(el.selectCupTarget.value, 10);
       applyMachineCupTargetVolume(targetIdx, vol);
-      el.inputCupVolume.value = vol;
-      el.valCupTargetMl.textContent = `${vol} ml`;
+      if (parseInt(el.selectCupTarget.value, 10) === targetIdx) {
+        el.inputCupVolume.value = vol;
+        el.valCupTargetMl.textContent = `${vol} ml`;
+      }
       showToast(`Dial volume read: ${vol} ml`);
     }
     log(`[06aa3a24 CupVolume] ${vol} ml (${bytesToHex(bytes)})`, 'rx');
@@ -2084,6 +2086,8 @@ async function readDialCupSize() {
     const volBytes = await readBleCharacteristic(BLE_UUIDS.CHAR_CUP_VOLUME);
     log(`[DEBUG-cup] Read 06aa3a24 took ${Date.now() - t1}ms`, 'info');
     if (volBytes) handleRawCharacteristicBytes(BLE_UUIDS.CHAR_CUP_VOLUME, volBytes);
+    const vol = parseCupVolumeMl(volBytes);
+    if (vol === null || vol < 10 || vol > 500) showToast('Machine returned no usable dial size.');
   } catch (err) {
     log(`Cup size read error: ${err.message}`, 'err');
     showToast(`Error: ${err.message}`);

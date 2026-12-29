@@ -2596,6 +2596,34 @@ test('Live bugs: a save with no readback is reported as unconfirmed', async () =
   assert.doesNotMatch(rig.el.toast.textContent, /Saved/);
 });
 
+test('Live bugs: a size read for one slot is not shown after the dropdown moved', async () => {
+  const rig = dialRig();
+  rig.slots[4] = 180;
+  rig.pick(4, 125);
+  rig.el.valCupTargetMl.textContent = '40 ml';
+  const read = rig.h.ctx.readBleCharacteristic;
+  rig.h.ctx.readBleCharacteristic = async (uuid) => {
+    const v = await read(uuid);
+    rig.pick(1, 40);
+    return v;
+  };
+  await rig.h.ctx.readDialCupSize();
+  assert.equal(rig.el.inputCupVolume.value, '40');
+  assert.equal(rig.el.valCupTargetMl.textContent, '40 ml');
+  assert.equal(JSON.parse(rig.h.storage.get('notpresso_machine_dial_v2'))[4], 180);
+});
+
+for (const [name, bytes] of [['empty', []], ['zero', [0, 0]], ['501 ml', [1, 0xF5]]]) {
+  test(`Live bugs: Read from Machine says so when the value is ${name}`, async () => {
+    const rig = dialRig();
+    rig.pick(4, 125);
+    rig.h.ctx.readBleCharacteristic = async () => new Uint8Array(bytes);
+    await rig.h.ctx.readDialCupSize();
+    assert.match(rig.el.toast.textContent, /no usable dial size/);
+    assert.equal(rig.el.inputCupVolume.value, '125');
+  });
+}
+
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
