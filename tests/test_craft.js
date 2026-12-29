@@ -136,10 +136,10 @@ export default function register(test, createAppHarness) {
     for (const [button, values] of [
       ['btnPresetBloomEsp', [15, 10, 30, 2]], ['btnPresetBloomLungo', [15, 12, 95, 0]], ['btnPresetCleaning', [40, 60, 130, 2]]
     ]) {
-      r.state.editingRecipeId = 'x';
+      r.state.editingBloomId = 'x';
       await r.el[button].dispatchEvent('click');
       assert.deepEqual(cycle(), values);
-      assert.equal(r.state.editingRecipeId, null);
+      assert.equal(r.state.editingBloomId, null);
     }
 
     await r.el.btnSaveBloomRecipe.dispatchEvent('click');
@@ -165,7 +165,7 @@ export default function register(test, createAppHarness) {
     );
     assert.equal(r.toast(), 'Loaded "Bare" for editing');
     r.h.ctx.editRecipeInCustomTab(1);
-    assert.deepEqual([s.bloomPhase1Ml, s.bloomWaitSec, s.bloomPhase2Ml, s.bloomTemp, s.editingRecipeId], [40, 60, 130, 2, 'b']);
+    assert.deepEqual([s.bloomPhase1Ml, s.bloomWaitSec, s.bloomPhase2Ml, s.bloomTemp, s.editingBloomId], [40, 60, 130, 2, 'b']);
     assert.equal(r.toast(), 'Loaded "Cycle" in Bloom/Clean tab');
   });
 }

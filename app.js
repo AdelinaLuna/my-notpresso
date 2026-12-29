@@ -1101,11 +1101,18 @@ function closeRenameModal() {
 
 function saveRename() {
   if (state.renamingRecipeIndex === null) return;
+  const recipe = state.savedRecipes[state.renamingRecipeIndex];
+  const oldName = recipe?.name;
   const newName = renameRecipe(state, state.renamingRecipeIndex, el.inputRenameName.value);
   if (!newName) {
     showToast('Please enter a recipe name');
     return;
   }
+  // A loaded recipe's name field that still shows the old name was not typed by the user.
+  const [loadedId, input] = recipe.kind === 'bloom'
+    ? [state.editingBloomId, el.inputBloomRecipeName]
+    : [state.editingRecipeId, el.inputCustomRecipeName];
+  if (recipe.id === loadedId && input && input.value.trim() === oldName) input.value = newName;
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
@@ -1142,7 +1149,7 @@ function editRecipeInCustomTab(idx) {
 
   if (r.kind === 'bloom') {
     showBloomCycle(cycleOfRecipe(r));
-    state.editingRecipeId = r.id;
+    state.editingBloomId = r.id;
     if (el.inputBloomRecipeName) el.inputBloomRecipeName.value = r.name;
     switchTab('tab-bloom');
     showToast(`Loaded "${r.name}" in Bloom/Clean tab`);
@@ -1174,8 +1181,7 @@ function showBloomCycle({ phase1Ml, waitSec, phase2Ml, temp }) {
   el.tempButtonsBloom.forEach(b => b.classList.toggle('active', parseInt(b.dataset.temp, 10) === temp));
 }
 
-function showSaved(recipe, toastText) {
-  state.editingRecipeId = recipe.id;
+function showSaved(toastText) {
   persistSavedRecipes();
   renderLibrary();
   renderFavoritesOnHome();
@@ -1186,29 +1192,30 @@ function saveCurrentCustomRecipe() {
   const inputName = el.inputCustomRecipeName ? el.inputCustomRecipeName.value.trim() : '';
   const recipe = saveCustomRecipe(state, inputName);
   if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
-  showSaved(recipe, `Saved "${recipe.name}" to Library!`);
+  showSaved(`Saved "${recipe.name}" to Library!`);
 }
 
 function updateCurrentCustomRecipe() {
   const inputName = el.inputCustomRecipeName ? el.inputCustomRecipeName.value.trim() : '';
   const { recipe, updated } = updateCustomRecipe(state, inputName);
   if (el.btnUpdateCustom) el.btnUpdateCustom.classList.remove('hidden');
-  showSaved(recipe, updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
+  showSaved(updated ? `Updated "${recipe.name}"!` : `Saved "${recipe.name}" to Library!`);
 }
 
 function saveCurrentBloomRecipe() {
   const inputName = el.inputBloomRecipeName ? el.inputBloomRecipeName.value.trim() : '';
-  const { recipe, updated } = saveCycle(state, state.editingRecipeId, inputName, {
+  const { recipe, updated } = saveCycle(state, state.editingBloomId, inputName, {
     phase1Ml: state.bloomPhase1Ml,
     waitSec: state.bloomWaitSec,
     phase2Ml: state.bloomPhase2Ml,
     temp: state.bloomTemp
   });
-  showSaved(recipe, updated ? `Updated "${recipe.name}"` : `Saved "${recipe.name}"`);
+  state.editingBloomId = recipe.id;
+  showSaved(updated ? `Updated "${recipe.name}"` : `Saved "${recipe.name}"`);
 }
 
 function restoreCuratedFavorites() {
-  if (confirm('Restore the official Nespresso app favorites + multi-stage cycles to your library?')) {
+  if (confirm('Restore the official Nespresso app favorites + multi-stage cycles to your library? This replaces the whole library: your own saved recipes will be deleted.')) {
     restoreCuratedRecipes(state);
     persistSavedRecipes();
     renderLibrary();
@@ -1752,7 +1759,7 @@ function initListeners() {
 
   // Tab 3: Bloom & Cleaning Capsule Lab
   function applyBloomTemplate(template, activeBtn) {
-    state.editingRecipeId = null;
+    state.editingBloomId = null;
     [el.btnPresetCleaning, el.btnPresetBloomEsp, el.btnPresetBloomLungo].forEach(b => b.classList.remove('active-chip'));
     if (activeBtn) activeBtn.classList.add('active-chip');
     showBloomCycle(template);

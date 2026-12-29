@@ -80,7 +80,8 @@ export const state = {
 
   savedRecipes: [],
   recipeTempOverrides: {}, // Transient per-cup temperature overrides keyed by recipe.id: 1 (80°C), 0 (85°C), 2 (90°C), or 'split'
-  editingRecipeId: null,
+  editingRecipeId: null, // record loaded in the custom builder
+  editingBloomId: null, // record loaded on Classic's Bloom/Clean tab (the new UI's cycle cards keep their own)
   renamingRecipeIndex: null
 };
 
