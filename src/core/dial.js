@@ -99,7 +99,7 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
     }
   }
 
-  /** Programs the slot and reads it back twice. Returns { finalVol, message }, or null while another operation runs. */
+  /** Programs the slot and reads it back twice. Returns { finalVol (null if unread), message }, or null while another operation runs. */
   async function writeSlot(targetIdx, volMl) {
     refuseDuringInitialReads();
     if (busy) return null;
@@ -142,11 +142,12 @@ export function createDialIo({ state, log, sleep, read, write, onValue }) {
       await sleep(1000);
       const volSettled = await probeReadback('Re-select+Readback +1.4s', true);
       const verifiedVol = volSettled !== null ? volSettled : volImmediate;
-      const finalVol = (verifiedVol !== null && verifiedVol >= 10 && verifiedVol <= 500) ? verifiedVol : volMl;
-      const message = verifiedVol !== null && verifiedVol !== volMl
-        ? `Dial ${targetIdx} mismatch: sent ${volMl} ml, machine read ${verifiedVol} ml!`
-        : `Saved ${finalVol} ml to rotary dial!`;
-      return { finalVol, message };
+      const message = verifiedVol === null
+        ? `Could not confirm that dial ${targetIdx} saved ${volMl} ml.`
+        : verifiedVol !== volMl
+          ? `Dial ${targetIdx} mismatch: sent ${volMl} ml, machine read ${verifiedVol} ml!`
+          : `Saved ${volMl} ml to rotary dial!`;
+      return { finalVol: verifiedVol, message }; // null: unread, and applyDialVolume stores nothing
     } catch (err) {
       log(`Cup size write error: ${err.message}`, 'err');
       throw err;

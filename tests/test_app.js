@@ -2319,6 +2319,23 @@ test('Feature [#41]: rename, delete and restore keep the saved-data shape', asyn
   assert.equal(DEFAULT_FAVORITE_RECIPES[0].name, curated[0].name, 'the library is a copy');
 });
 
+test('Fix: a dial size that could not be read back is reported and not stored', async () => {
+  const h = createAppHarness();
+  const state = h.getState();
+  const el = h.getEl();
+  state.isConnected = true;
+  h.ctx.sleep = async () => {};
+  h.ctx.writeBleCharacteristic = async () => {};
+  h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  h.ctx.applyMachineCupTargetVolume(4, 125);
+  el.selectCupTarget.value = '4';
+  el.inputCupVolume.value = '140';
+  await h.ctx.writeDialCupSize();
+  assert.equal(el.toast.textContent, 'Could not confirm that dial 4 saved 140 ml.');
+  assert.equal(state.machineDialVolumes[4], 125);
+  assert.equal(JSON.parse(h.ctx.localStorage.getItem('notpresso_machine_dial_v2'))[4], 125);
+});
+
 // Brew workflow tests live in their own file, so parallel view work does not collide here.
 (await import('./test_brew.js')).default(test, createAppHarness);
 (await import('./test_machine.js')).default(test, createAppHarness);
