@@ -781,4 +781,91 @@ export default function register(test, createAppHarness) {
     assert.equal(r.state.activeWorkflow.type, 'water-pause-soak');
     assert.equal(r.state.activeWorkflow.waitSec, 10);
   });
+
+  test('Last used [new]: a stored choice reads back only with valid volumes, temperatures and stage order', async () => {
+    const { sanitizeLastUsed } = await import('../src/core/drinks.js');
+    const { PRESET_DRINK_DEFAULTS } = await import('../src/core/protocol.js');
+    const kept = sanitizeLastUsed({
+      hotwater: { coffeeMl: 0, waterMl: 180, temp: 2 },
+      americano: { coffeeMl: 30, waterMl: 150, coffeeTemp: 0, waterTemp: 1, seq: 'water-first' },
+      espresso: { coffeeMl: 20, waterMl: 0, temp: 1 }
+    });
+    assert.deepEqual(Object.keys(kept).sort(), ['americano', 'espresso', 'hotwater']);
+    assert.equal(kept.hotwater.waterMl, 180);
+    assert.equal(kept.americano.seq, 'water-first');
+    // Each bad value drops only its own card.
+    const bad = [
+      { hotwater: { coffeeMl: 0, waterMl: 999, temp: 2 } },
+      { hotwater: { coffeeMl: 0, waterMl: 180, temp: 7 } },
+      { americano: { coffeeMl: 30, waterMl: 150, coffeeTemp: 0, waterTemp: 0, seq: 'sideways' } },
+      { espresso: { coffeeMl: 40, waterMl: 20, temp: 0 } },
+      { lungo: { coffeeMl: 5, waterMl: 0, temp: 0 } },
+      { ristretto: { temp: 2 } },
+      { espresso: { ...PRESET_DRINK_DEFAULTS.espresso } }
+    ];
+    for (const raw of bad) assert.deepEqual(sanitizeLastUsed(raw), {}, JSON.stringify(raw));
+    for (const raw of [null, 'x', 42, []]) assert.deepEqual(sanitizeLastUsed(raw), {}, String(raw));
+    assert.deepEqual(Object.keys(sanitizeLastUsed({ hotwater: { coffeeMl: 0, waterMl: 999, temp: 2 }, espresso: { coffeeMl: 20, waterMl: 0, temp: 1 } })), ['espresso']);
+  });
+
+  test('Last used [new]: a card names its last brew, keeps Adjusted for unbrewed edits and shows the default once forgotten', async () => {
+    const { presetSubtitle, sanitizeLastUsed } = await import('../src/core/drinks.js');
+    const { PRESET_DRINK_DEFAULTS } = await import('../src/core/protocol.js');
+    const hot = sanitizeLastUsed({ hotwater: { coffeeMl: 0, waterMl: 180, temp: 2 } }).hotwater;
+    assert.equal(presetSubtitle('hotwater', { ...hot }, hot), 'Clean Bypass Spout (Last used 180 ml • Max 90°C)');
+    assert.equal(presetSubtitle('hotwater', { ...hot, waterMl: 200 }, hot), 'Adjusted: 200 ml • Max 90°C');
+    assert.equal(presetSubtitle('hotwater', { ...PRESET_DRINK_DEFAULTS.hotwater }, null), 'Clean Bypass Spout (Default 250 ml • Max 90°C)');
+    const esp = sanitizeLastUsed({ espresso: { coffeeMl: 42, waterMl: 0, temp: 1 } }).espresso;
+    assert.equal(presetSubtitle('espresso', { ...esp }, esp), 'Rotary Dial Preset (Last used 42 ml • Warm 80°C)');
+    const great = sanitizeLastUsed({ 'great-americano': { coffeeMl: 60, waterMl: 100, temp: 2, coffeeTemp: 2, waterTemp: 1, seq: 'water-first' } })['great-americano'];
+    assert.equal(presetSubtitle('great-americano', { ...great }, great), 'Last used 100ml Water (Warm 80°C) → 60ml Coffee (Max 90°C)');
+    assert.equal(presetSubtitle('great-americano', { ...great, seq: 'coffee-first' }, great), '60ml Coffee (Max 90°C) → 100ml Water (Warm 80°C)');
+  });
+
+  test('Last used [new]: a preset card reports its brew only once the command write went through', async () => {
+    const { createBrew } = await import('../src/core/brew.js');
+    const { PRESET_DRINK_DEFAULTS } = await import('../src/core/protocol.js');
+    const started = [];
+    let fail = false;
+    const state = {
+      isConnected: true, activeWorkflow: null, pendingStage2Split: null, sliderOpen: false, machineState: 2,
+      presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)), machineDialVolumes: { 5: 200 }, expandedPresetDrink: null
+    };
+    const brew = createBrew({
+      state,
+      write: async () => { if (fail) throw new Error('boom'); },
+      sleep: async () => {}, log: () => {}, toast: () => {},
+      onPresetStarted: (key, cfg) => started.push([key, cfg.waterMl])
+    });
+    await brew.drink('hotwater', false);
+    assert.deepEqual(started, [['hotwater', 250]]);
+    fail = true;
+    await brew.drink('espresso', false);
+    state.isConnected = false;
+    await brew.drink('espresso', false);
+    state.isConnected = true;
+    assert.deepEqual(started, [['hotwater', 250]], 'a failed or refused start is not remembered');
+    brew.reset();
+  });
+
+  test('Last used [new]: a dial size moves a card default but not a remembered choice', async () => {
+    const { applyDialVolume } = await import('../src/core/session.js');
+    const { PRESET_DRINK_DEFAULTS } = await import('../src/core/protocol.js');
+    const before = { espresso: PRESET_DRINK_DEFAULTS.espresso.coffeeMl, lungo: PRESET_DRINK_DEFAULTS.lungo.coffeeMl };
+    try {
+      const remembered = { ...PRESET_DRINK_DEFAULTS.espresso, coffeeMl: 33, temp: 1 };
+      const state = {
+        machineDialVolumes: {}, presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)), presetLastUsed: { espresso: remembered }
+      };
+      state.presetTweaks.espresso = { ...remembered };
+      applyDialVolume(state, 1, 44);
+      applyDialVolume(state, 2, 77);
+      assert.equal(PRESET_DRINK_DEFAULTS.espresso.coffeeMl, 44, 'the default follows the dial');
+      assert.equal(state.presetTweaks.espresso.coffeeMl, 33, 'the remembered choice is kept');
+      assert.equal(state.presetTweaks.lungo.coffeeMl, 77, 'a card with nothing remembered follows the dial');
+    } finally {
+      PRESET_DRINK_DEFAULTS.espresso.coffeeMl = before.espresso;
+      PRESET_DRINK_DEFAULTS.lungo.coffeeMl = before.lungo;
+    }
+  });
 }
