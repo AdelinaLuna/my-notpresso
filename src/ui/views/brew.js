@@ -2,16 +2,50 @@
 import { PRESET_DRINK_DEFAULTS, VOLUME_ML } from '../../core/protocol.js';
 import {
   getShortTempLabel, formatMmSs, isTwoStagePreset, resetPresetTweak, presetVolumeLabel, presetSubtitle,
-  presetActionText, presetIcon, BREW_PHASE_ICON, recipeTotalMl
+  presetActionText, presetIcon, BREW_PHASE_ICON, recipeTotalMl, choiceOf, sanitizeLastUsed, isPresetEdited
 } from '../../core/drinks.js';
 import { segments, check, tempOptions, setText } from '../widgets.js';
-import { getDrinkArt } from '../theme.js';
+import { getDrinkArt, getRememberLastUsed, readPrefs, savePrefs } from '../theme.js';
 import { recipeList } from '../recipe-list.js';
 import { describeStatus } from '../status.js';
 import { h } from '../dom.js';
 
 const STAGE_NAME = { coffee: 'Coffee', water: 'Water' };
 const stageText = (kind, ml, temp) => `${ml}ml ${kind} ${getShortTempLabel(temp)}`;
+
+// Last used: each card's last brew, remembered per device in notpresso_m3_prefs.lastUsed. Never sent to the machine.
+function loadLastUsed(state) {
+  if (!getRememberLastUsed()) return;
+  state.presetLastUsed = sanitizeLastUsed(readPrefs()?.lastUsed);
+  for (const [key, cfg] of Object.entries(state.presetLastUsed)) state.presetTweaks[key] = { ...cfg };
+}
+
+function saveLastUsed(state) {
+  const choices = Object.fromEntries(Object.entries(state.presetLastUsed).map(([key, cfg]) => [key, choiceOf(key, cfg)]));
+  savePrefs({ lastUsed: Object.keys(choices).length ? choices : undefined });
+}
+
+// A brew from a card that matches the defaults is no choice to remember: the card goes back to its default text.
+function rememberChoice(state, key, cfg) {
+  if (!getRememberLastUsed()) return;
+  const before = state.presetLastUsed[key];
+  if (isPresetEdited(key, cfg)) state.presetLastUsed[key] = { ...PRESET_DRINK_DEFAULTS[key], ...choiceOf(key, cfg) };
+  else delete state.presetLastUsed[key];
+  if (before || state.presetLastUsed[key]) saveLastUsed(state);
+}
+
+function forgetChoice(state, key) {
+  if (!state.presetLastUsed[key]) return;
+  delete state.presetLastUsed[key];
+  saveLastUsed(state);
+}
+
+// The Settings switch is off: every card goes back to its default (dial sizes included) and nothing is kept.
+function forgetAllChoices(state) {
+  for (const key of Object.keys(state.presetLastUsed)) resetPresetTweak(state, key);
+  state.presetLastUsed = {};
+  saveLastUsed(state);
+}
 
 function presetCard(ctx, key, onToggle) {
   const { state } = ctx;
@@ -74,7 +108,7 @@ function presetCard(ctx, key, onToggle) {
   const action = h('m3e-button', { class: 'preset-brew', variant: 'filled', onclick: () => ctx.brew.drink(key, true) }, def.actionLabel);
   const panel = h('div', { class: 'preset-panel', id: `preset-panel-${key}`, hidden: true }, ...body, summary,
     h('div', { class: 'preset-actions' },
-      h('m3e-button', { class: 'preset-reset', variant: 'text', onclick: () => { resetPresetTweak(state, key); sync(); } }, 'Reset default'),
+      h('m3e-button', { class: 'preset-reset', variant: 'text', onclick: () => { resetPresetTweak(state, key); forgetChoice(state, key); sync(); } }, 'Reset default'),
       action));
   const subtitle = h('span', { class: 'preset-sub' });
   const icon = h('span', { class: 'preset-icon', 'aria-hidden': 'true', hidden: true }); // drink icons setting
@@ -91,7 +125,7 @@ function presetCard(ctx, key, onToggle) {
 
   function sync() {
     const cfg = tweak();
-    setText(subtitle, presetSubtitle(key, cfg));
+    setText(subtitle, presetSubtitle(key, cfg, state.presetLastUsed[key]));
     icon.hidden = !getDrinkArt();
     setText(icon, presetIcon(key, cfg));
     for (const [kind, { thumb, value }] of Object.entries(sliders)) {
@@ -195,6 +229,7 @@ function brewSheet(ctx) {
 
 export function mount(root, ctx) {
   const { state } = ctx;
+  loadLastUsed(state); // before the cards read their tweaks; the dial walk on connect leaves a remembered choice alone
   const cards = Object.keys(PRESET_DRINK_DEFAULTS).map((key) => presetCard(ctx, key, (toggled) => {
     state.expandedPresetDrink = state.expandedPresetDrink === toggled ? null : toggled;
     syncPresets();
@@ -205,6 +240,14 @@ export function mount(root, ctx) {
   brewSheet(ctx);
   ctx.on('dial', syncPresets); // dial cup sizes read on connect change the preset defaults
   ctx.on('drink-art', syncPresets);
+  ctx.on('preset-started', ({ key, cfg }) => {
+    rememberChoice(state, key, cfg);
+    syncPresets();
+  });
+  ctx.on('remember', () => {
+    if (!getRememberLastUsed()) forgetAllChoices(state);
+    syncPresets();
+  });
   syncPresets();
   saved.render();
 }

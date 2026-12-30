@@ -21,15 +21,16 @@ export function applyDialVolume(state, targetIdx, volMl, storage = null) {
 
   let updatedDrink = null;
   const coffeeDrink = DIAL_COFFEE_DRINK_MAP[targetIdx];
+  // A card with a remembered choice keeps its tweak (what it shows and brews); the dial moves only its default.
   if (coffeeDrink && volMl >= VOLUME_ML.coffee.min && volMl <= VOLUME_ML.coffee.max) {
     PRESET_DRINK_DEFAULTS[coffeeDrink].coffeeMl = volMl;
-    if (state.presetTweaks && state.presetTweaks[coffeeDrink]) {
+    if (state.presetTweaks && state.presetTweaks[coffeeDrink] && !state.presetLastUsed?.[coffeeDrink]) {
       state.presetTweaks[coffeeDrink].coffeeMl = volMl;
     }
     updatedDrink = coffeeDrink;
   } else if (targetIdx === 4 && volMl >= VOLUME_ML.water.min && volMl <= VOLUME_ML.water.max) {
     PRESET_DRINK_DEFAULTS.americano.waterMl = volMl;
-    if (state.presetTweaks && state.presetTweaks.americano) {
+    if (state.presetTweaks && state.presetTweaks.americano && !state.presetLastUsed?.americano) {
       state.presetTweaks.americano.waterMl = volMl;
     }
     updatedDrink = 'americano';

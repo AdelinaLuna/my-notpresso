@@ -23,6 +23,8 @@
 //   'show-descale' the LED banner's jump: Maintenance scrolls to its descaling guide
 //   'drink-art'    the Settings switch for drink icons and the brew animation changed (theme.js)
 //   'open-manual' { section, page }  opens the manual there, e.g. { section: 'descaling', page: 19 }
+//   'preset-started' { key, cfg }   a Brew preset card's brew went through (Brew remembers it, if the setting is on)
+//   'remember'      the Settings switch for last used choices changed (Brew re-renders its cards)
 // Views may add their own. Handlers may be async; errors are logged and shown.
 //
 // Shared services:
@@ -77,7 +79,8 @@ export function createContext({ showTab }) {
     onChange: () => emit('brew'),
     onRinse: () => emit('rinse'),
     onRejected: (reason) => emit('rejected', reason),
-    onStopped: () => emit('stopped')
+    onStopped: () => emit('stopped'),
+    onPresetStarted: (key, cfg) => emit('preset-started', { key, cfg })
   });
   const on = (name, handler) => {
     if (!handlers.has(name)) handlers.set(name, []);

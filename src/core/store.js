@@ -21,6 +21,7 @@ export const state = {
   selectedTemp: 0,
   expandedPresetDrink: null,
   presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)),
+  presetLastUsed: {}, // Brew cards' remembered choice (full cfg, same shape as a tweak); empty unless the setting is on
 
   // Custom Recipe Builder state
   customTemp: 0,

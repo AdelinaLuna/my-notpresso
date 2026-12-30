@@ -79,28 +79,75 @@ export function presetVolumeLabel(state, kind, ml) {
   return tag ? `(${tag}) ${ml} ml` : `${ml} ml`;
 }
 
-/** Whether a card's volumes, temperatures or stage order differ from the drink's own. */
-export function isPresetEdited(drinkKey, cfg) {
-  return Object.entries(PRESET_DRINK_DEFAULTS[drinkKey]).some(([prop, value]) => cfg[prop] !== value);
+/** Whether a card's volumes, temperatures or stage order differ from `base` (the drink's own by default). */
+export function isPresetEdited(drinkKey, cfg, base = PRESET_DRINK_DEFAULTS[drinkKey]) {
+  return Object.entries(base).some(([prop, value]) => cfg[prop] !== value);
 }
 
-/** The line under a preset's name. It is all a collapsed card shows, so edits must appear in it. */
-export function presetSubtitle(drinkKey, cfg) {
+const SEQUENCES = ['coffee-first', 'water-first'];
+
+// The props a card's controls change: what its last brew remembers (Last used). Two-stage cards never change temp.
+function choiceProps(def) {
+  return isTwoStagePreset(def) ? ['coffeeMl', 'waterMl', 'coffeeTemp', 'waterTemp', 'seq'] : ['coffeeMl', 'waterMl', 'temp'];
+}
+
+/** The part of a card's config that its last brew remembers. */
+export function choiceOf(drinkKey, cfg) {
+  return Object.fromEntries(choiceProps(PRESET_DRINK_DEFAULTS[drinkKey]).map((prop) => [prop, cfg[prop]]));
+}
+
+function validChoice(def, prop, value) {
+  if (prop === 'seq') return SEQUENCES.includes(value);
+  if (prop === 'temp' || prop.endsWith('Temp')) return [0, 1, 2].includes(value);
+  if (def[prop] === 0) return value === 0; // an ingredient this card does not brew
+  const { min, max } = VOLUME_ML[prop === 'coffeeMl' ? 'coffee' : 'water'];
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+/**
+ * Reads back stored last-used choices: { drinkKey: cfg } for each card whose stored values are all valid and
+ * differ from its defaults. Anything else is dropped, so bad storage never breaks a card.
+ */
+export function sanitizeLastUsed(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const key of Object.keys(PRESET_DRINK_DEFAULTS)) {
+    const choice = raw[key];
+    if (!choice || typeof choice !== 'object') continue;
+    const def = PRESET_DRINK_DEFAULTS[key];
+    const props = choiceProps(def);
+    if (!props.every((prop) => validChoice(def, prop, choice[prop]))) continue;
+    const cfg = { ...def, ...Object.fromEntries(props.map((prop) => [prop, choice[prop]])) };
+    if (isPresetEdited(key, cfg)) out[key] = cfg;
+  }
+  return out;
+}
+
+/**
+ * The line under a preset's name. It is all a collapsed card shows, so edits must appear in it.
+ * `remembered` is the card's last brew (cfg of the same shape), or null. While cfg still equals it, the card says Last used.
+ */
+export function presetSubtitle(drinkKey, cfg, remembered = null) {
   const def = PRESET_DRINK_DEFAULTS[drinkKey];
   const temp = (code) => getTempLabel(code).replace('~', '');
+  const lastUsed = !!remembered && !isPresetEdited(drinkKey, cfg, remembered);
   if (!isTwoStagePreset(def)) {
-    if (isPresetEdited(drinkKey, cfg)) return `Adjusted: ${def.coffeeMl > 0 ? cfg.coffeeMl : cfg.waterMl} ml • ${temp(cfg.temp)}`;
+    const vol = `${def.coffeeMl > 0 ? cfg.coffeeMl : cfg.waterMl} ml • ${temp(cfg.temp)}`;
+    if (lastUsed) return drinkKey === 'hotwater' ? `Clean Bypass Spout (Last used ${vol})` : `Rotary Dial Preset (Last used ${vol})`;
+    if (isPresetEdited(drinkKey, cfg)) return `Adjusted: ${vol}`;
     return drinkKey === 'hotwater' ? 'Clean Bypass Spout (Default 250 ml • Max 90°C)' : `Rotary Dial Preset (${def.coffeeMl} ml)`;
   }
   const waterFirst = cfg.seq === 'water-first';
+  const cDesc = `${cfg.coffeeMl}ml Coffee (${temp(cfg.coffeeTemp)})`;
+  const wDesc = `${cfg.waterMl}ml Water (${temp(cfg.waterTemp)})`;
+  const stages = waterFirst ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
+  if (lastUsed) return `Last used ${stages}`;
   if (drinkKey === 'americano' && ['coffeeMl', 'waterMl', 'coffeeTemp', 'waterTemp'].every((p) => cfg[p] === def[p])) {
     return waterFirst
       ? `Rotary Dial Preset (${def.waterMl}ml + ${def.coffeeMl}ml)`
       : `Rotary Dial Preset (${def.coffeeMl}ml + ${def.waterMl}ml)`;
   }
-  const cDesc = `${cfg.coffeeMl}ml Coffee (${temp(cfg.coffeeTemp)})`;
-  const wDesc = `${cfg.waterMl}ml Water (${temp(cfg.waterTemp)})`;
-  return waterFirst ? `${wDesc} → ${cDesc}` : `${cDesc} → ${wDesc}`;
+  return stages;
 }
 
 /** Classic's brew sheet icon per phase. Kept here, not in src/ui, so the shell stays emoji-free (tests/test_app.js). */

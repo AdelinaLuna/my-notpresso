@@ -9,6 +9,7 @@
 //   onRinse()        `rinse` changed
 //   onRejected(why)  the machine refused a command (already toasted, workflows already dropped)
 //   onStopped()      the machine accepted an abort, which also cancels a scheduled brew
+//   onPresetStarted(drinkKey, cfg)  a preset card's brew went through (its command write)
 // view   { open, title, detail, progress 0..100, phase 'brewing'|'soaking'|'done',
 //          soak (show the soak controls), soakSec, clampSec (null until first set) }
 // rinse  { badge, detail, running }
@@ -27,7 +28,10 @@ import { MACHINE_STATES } from './telemetry.js';
 import { getTempLabel, isTwoStagePreset, isPresetEdited, effectiveRecipeTempMode } from './drinks.js';
 
 export function createBrew(deps) {
-  const { state, write, sleep, log, toast, onChange = () => {}, onRinse = () => {}, onRejected = () => {}, onStopped = () => {} } = deps;
+  const {
+    state, write, sleep, log, toast, onChange = () => {}, onRinse = () => {}, onRejected = () => {}, onStopped = () => {},
+    onPresetStarted = () => {}
+  } = deps;
 
   const view = { open: false, title: '', detail: '', progress: 0, phase: 'brewing', soak: false, soakSec: null, clampSec: null };
   const rinseIdle = () => ({
@@ -207,12 +211,14 @@ export function createBrew(deps) {
 
     try {
       await write(BLE_UUIDS.CHAR_COMMAND, payload);
-      if (!live()) return;
+      if (!live()) return false;
       track(`Brewing ${drinkName}`, `Temperature: ${getTempLabel(tempCode)}`, calculateBrewDuration(sizeCode));
+      return true;
     } catch (err) {
-      if (!live()) return;
+      if (!live()) return false;
       log(`Brew error: ${err.message}`, 'err');
       toast(`Brew error: ${err.message}`);
+      return false;
     }
   });
 
@@ -256,12 +262,12 @@ export function createBrew(deps) {
         ? waterTemp
         : (options.splitTemp === false && options.temp !== undefined ? singleTemp : coffeeTemp);
       try {
-        await single(coffeeMl, waterMl, effectiveTemp, sequence);
+        return await single(coffeeMl, waterMl, effectiveTemp, sequence);
       } catch (err) {
         log(`Custom recipe error: ${err.message}`, 'err');
         toast(`Error: ${err.message}`);
+        return false;
       }
-      return;
     }
 
     // Otherwise execute 2-Stage Split-Temperature Orchestration!
@@ -283,12 +289,14 @@ export function createBrew(deps) {
 
     log(`Starting 2-Stage Split-Temp Brew: [${stage1.label}] -> [${stage2.label}]`, 'info');
     try {
-      if (!await single(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label)) return;
+      if (!await single(stage1.coffeeMl, stage1.waterMl, stage1.temp, 'coffee-first', stage1.label)) return false;
       show({ detail: `Next up automatically: ${stage2.label}` });
+      return true;
     } catch (err) {
       if (live()) setWorkflow(null);
       log(`Split-temp Stage 1 error: ${err.message}`, 'err');
       toast(`Error: ${err.message}`);
+      return false;
     }
   }, (coffeeMl, waterMl) => coffeeMl === 0 && waterMl === 0 && 'Set at least Coffee or Water volume above 0 ml!');
 
@@ -319,6 +327,7 @@ export function createBrew(deps) {
 
   // --- Presets and saved recipes ---
 
+  // Resolves true when the brew's command write went through. Only then is the choice reported as used.
   function drink(drinkKey, expanded = false) {
     const def = PRESET_DRINK_DEFAULTS[drinkKey];
     if (!def) return;
@@ -326,6 +335,10 @@ export function createBrew(deps) {
     // A collapsed card still shows its edits, so they are what it brews.
     const useTweaks = expanded || (!!tweak && isPresetEdited(drinkKey, tweak));
     const cfg = useTweaks ? (tweak || def) : def;
+    const reported = (start) => start.then((ok) => {
+      if (ok) onPresetStarted(drinkKey, cfg);
+      return ok;
+    });
 
     if (isTwoStagePreset(def)) {
       const seq = cfg.seq || def.seq || 'coffee-first';
@@ -333,15 +346,15 @@ export function createBrew(deps) {
       const waterTemp = cfg.waterTemp !== undefined ? cfg.waterTemp : (cfg.temp !== undefined ? cfg.temp : 0);
       state.selectedTemp = coffeeTemp;
       if (!useTweaks && def.sizeCode !== null) {
-        return preset(def.name, def.sizeCode, coffeeTemp);
+        return reported(preset(def.name, def.sizeCode, coffeeTemp));
       }
-      return custom(cfg.coffeeMl, cfg.waterMl, {
+      return reported(custom(cfg.coffeeMl, cfg.waterMl, {
         seq,
         splitTemp: coffeeTemp !== waterTemp,
         temp: coffeeTemp,
         coffeeTemp,
         waterTemp
-      });
+      }));
     }
 
     if (cfg.temp === 0 || cfg.temp === 1 || cfg.temp === 2) {
@@ -352,15 +365,15 @@ export function createBrew(deps) {
       ? (cfg.waterMl !== dialVol)
       : (useTweaks && (cfg.coffeeMl !== def.coffeeMl || cfg.waterMl !== def.waterMl));
     if (!volChanged) {
-      return preset(def.name, def.sizeCode, cfg.temp);
+      return reported(preset(def.name, def.sizeCode, cfg.temp));
     }
-    return custom(cfg.coffeeMl, cfg.waterMl, {
+    return reported(custom(cfg.coffeeMl, cfg.waterMl, {
       seq: 'coffee-first',
       splitTemp: false,
       temp: cfg.temp,
       coffeeTemp: cfg.temp,
       waterTemp: cfg.temp
-    });
+    }));
   }
 
   function saved(idx) {
