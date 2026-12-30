@@ -8,6 +8,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 
 High-level user benefits across meaningful releases (newest first):
 
+- **`v1.1.0`** — Each Brew preset card remembers the last brew you started from it. Its line says **Last used** instead of **Default**, its one-tap button brews that choice again, and **Reset default** forgets it. A new Settings switch, **Remember last used choices** (on by default), turns this off and forgets every choice. Nothing is sent to the machine.
 - **`v1.0.0`** — A new **Material UI** with four tabs (Brew, Craft, Saved, Machine), Auto, Light and Dark themes, temperature picks that read **Warm ~80°C / Hot ~85°C / Max ~90°C** where they fit, and optional drink icons with a brew animation. Saved recipes, dial sizes and the auth key are kept, and the Classic UI stays one tap away in Settings.
 - **`v0.15.1`** — Try the new **Material UI** beside this app: **Settings → Switch to Material UI**. This app stays as it is; both use the same saved recipes, dial sizes and auth key. Each keeps its own offline copy.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
@@ -42,6 +43,11 @@ High-level user benefits across meaningful releases (newest first):
 ## 2. Detailed Technical Changelog (Per-Version)
 
 > **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+
+### `v1.1.0` — `2026-12-30`
+- **`src/ui/views/brew.js`, `src/ui/theme.js`, `src/ui/views/settings.js`, `src/ui/context.js`**: A preset card remembers the volumes, temperatures and stage order of each brew that started from it, per device, in `notpresso_m3_prefs.lastUsed`. Its line reads `Last used …`, and its one-tap button brews that choice. **Reset default** forgets it. The Settings switch **Remember last used choices** (on by default) forgets every choice when turned off, and nothing is stored while it is off.
+- **`src/core/drinks.js`, `src/core/brew.js`, `src/core/session.js`, `src/core/store.js`**: A brew counts as used once its command write went through. A remembered choice survives dial sizes read on connect and dial programming; the default still follows the dial. Stored choices are checked on read, and a bad entry is ignored.
+- **Verification**: Node unit tests, Python tests and Playwright on phone and cover-screen sizes, against a fake machine.
 
 ### `v1.0.0` — `2026-12-29`
 - **`index.html`, `src/ui/`, `vendor/m3e/`**: New Material 3 Expressive shell and views built on `@m3e/web`, with an active brew sheet, hold-and-drag recipe reorder, Settings and BLE log sheets, and the in-app manual.
