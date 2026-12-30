@@ -1,4 +1,4 @@
-// Notpresso M3 entry point: app bar, navigation, theme, settings/logs sheets and the views.
+// Notpresso entry point: app bar, navigation, theme, settings/logs sheets and the views.
 import { state, loadSavedRecipes } from '../core/store.js';
 import { loadDialVolumes } from '../core/session.js';
 import { APP_VERSION } from '../core/version.js';
@@ -85,4 +85,4 @@ bindHold(byId('btnLogo'), HOLD_SEC, () => {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register(`sw.js?v=${APP_VERSION}`, { updateViaCache: 'none' }).catch(() => {});
 }
-ctx.log(`Notpresso M3 v${APP_VERSION} initialized (AuthKey: ${ctx.getAuthKey()}).`, 'info');
+ctx.log(`Notpresso v${APP_VERSION} initialized (AuthKey: ${ctx.getAuthKey()}).`, 'info');

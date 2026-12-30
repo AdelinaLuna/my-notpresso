@@ -401,3 +401,9 @@ test('Last used: bad stored choices are ignored and the page still starts with i
   await expect(cardLine(page, 'espresso')).not.toContainText('Last used');
   await expect(theme(page)).toHaveAttribute('scheme', 'dark');
 });
+
+test('the old /next/ address leads to the app at /', async ({ page }) => {
+  await page.goto('/next/index.html'); // the static server has no directory index
+  await page.waitForURL((url) => url.pathname === '/');
+  await expect(navItem(page, 'brew')).toHaveCount(1);
+});

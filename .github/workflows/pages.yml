@@ -1,11 +1,10 @@
 name: Test & Deploy Pages
 
-# Pushing ui-rework does not redeploy /next/ (the github-pages environment allows only main).
-# To redeploy both after a ui-rework change, run: gh workflow run pages.yml --ref main
-
+# Main pushes and manual runs publish the site at the root: the Material UI at / and Classic at classic.html.
+# Pull requests run the same tests and never deploy.
 on:
   push:
-    branches: [main, ui-rework]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Stages the commit under test at _site. A push or manual run on main also stages ui-rework at /next/ for deploy.
+  # Stages the commit under test at _site.
   build:
     runs-on: ubuntu-latest
     steps:
@@ -28,14 +27,8 @@ jobs:
           ref: ${{ github.sha }}
           path: _site
           persist-credentials: false
-      - uses: actions/checkout@v4
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        with:
-          ref: ui-rework
-          path: _site/next
-          persist-credentials: false
       - name: Strip git metadata
-        run: rm -rf _site/.git _site/next/.git
+        run: rm -rf _site/.git
       - uses: actions/upload-artifact@v4
         with:
           name: site
@@ -51,46 +44,27 @@ jobs:
         with:
           name: site
           path: _site
-      - name: Run JS & DOM regression tests (commit under test)
+      - name: Run JS & DOM regression tests
         working-directory: _site
         run: node tests/test_app.js
-      - name: Run Python regression tests (commit under test)
+      - name: Run Python regression tests
         working-directory: _site
         run: python3 tests/test_python.py
-      - name: Run M3 JS & DOM regression tests (ui-rework at /next/)
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        working-directory: _site/next
-        run: node tests/test_app.js
-      - name: Run M3 Python regression tests (ui-rework at /next/)
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        working-directory: _site/next
-        run: python3 tests/test_python.py
-      # Playwright lives only in ui-rework's tests/e2e: each suite runs only where its tree has one.
       - uses: actions/setup-node@v4
-        if: hashFiles('_site/**/tests/e2e/package-lock.json') != ''
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: _site/**/tests/e2e/package-lock.json
-      - name: Install Playwright and Chromium (commit under test)
-        if: hashFiles('_site/tests/e2e/package-lock.json') != ''
+          cache-dependency-path: _site/tests/e2e/package-lock.json
+      - name: Install Playwright and Chromium
         working-directory: _site/tests/e2e
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Run Playwright UI tests (commit under test)
-        if: hashFiles('_site/tests/e2e/package-lock.json') != ''
+      - name: Run Playwright UI tests
         working-directory: _site/tests/e2e
         run: npx playwright test
-      - name: Run M3 Playwright UI tests (ui-rework at /next/)
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        working-directory: _site/next/tests/e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          npx playwright test
 
-  # Only a push or manual run on main publishes. Other branches and pull requests stop after test.
+  # Only a push or manual run on main publishes. Pull requests stop after test.
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: [build, test]

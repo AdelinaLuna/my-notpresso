@@ -41,7 +41,7 @@ export async function forceUpdate() {
     const registrations = await navigator.serviceWorker?.getRegistrations() ?? [];
     await Promise.all(registrations.filter((r) => r.scope === scope).map((r) => r.unregister()));
     const urls = new Set([scope, new URL('index.html', scope).href]);
-    for (const name of (await caches.keys()).filter((k) => k.startsWith('notpresso-next-'))) {
+    for (const name of (await caches.keys()).filter((k) => k.startsWith('notpresso-'))) {
       for (const request of await (await caches.open(name)).keys()) urls.add(request.url);
       await caches.delete(name);
     }

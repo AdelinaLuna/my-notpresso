@@ -1,11 +1,13 @@
 // Release 1.1.0: equals APP_VERSION so each release changes this file, else installed apps never update.
-const SW_VERSION = (self.location && self.location.search && self.location.search.replace(/^\?v=/, '')) || 'app';
-const CACHE_NAME = `notpresso-next-v${SW_VERSION}`;
-// Everything the app shell loads (classic.html and app.js are a porting reference, not precached).
+// Fixed here, not taken from the ?v= registration URL: an installed app still registers its old version,
+// and that would install this release into the old cache name.
+const CACHE_NAME = 'notpresso-v1.1.0';
+// Everything index.html (Material UI) and classic.html (Classic) load, so both work offline.
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './icon.svg',
   './icon-m3.svg',
   './src/ui/app.css',
   './src/ui/main.js',
@@ -51,8 +53,11 @@ const ASSETS = [
   './src/core/manual.js',
   './src/core/machine.js',
   './src/core/lockout.js',
-  './documentation/NespressoExpertEN350G.pdf',
-  './vendor/m3e/all.min.js'
+  './vendor/m3e/all.min.js',
+  './classic.html',
+  './styles.css',
+  './app.js',
+  './documentation/NespressoExpertEN350G.pdf'
 ];
 
 self.addEventListener('install', (event) => {
@@ -63,10 +68,11 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  // Older caches of this app go, including /next/'s notpresso-next-* caches; other origins' caches are not ours.
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME && key.startsWith('notpresso-next-')).map((key) => caches.delete(key))
+        keys.filter((key) => key !== CACHE_NAME && key.startsWith('notpresso-')).map((key) => caches.delete(key))
       );
     })
   );
@@ -74,6 +80,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  // Leave /next and /next/… to the network so this worker never answers from a cache there.
+  const pathname = new URL(event.request.url).pathname;
+  const nextPath = new URL('./next', self.registration.scope).pathname;
+  if (pathname === nextPath || pathname.startsWith(`${nextPath}/`)) return;
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((response) => {
       return response || fetch(event.request).catch(() => {
