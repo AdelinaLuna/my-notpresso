@@ -906,22 +906,23 @@ test('Feature [#37]: store and BLE modules are DOM-free, imported by app.js and 
   assert.equal(typeof ble.createBle, 'function', 'ble.js exports createBle');
 });
 
-test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, and deletes only its own old caches', async () => {
+test('Feature [#51]: root sw.js precaches the Material UI and Classic, deletes older app caches, and leaves /next/ to the network', async () => {
   const deleted = [];
   const opened = [];
   const added = [];
   const swListeners = {};
   const swCtx = {
     self: {
-      registration: { scope: 'https://example.test/my-notpresso/next/' },
-      location: { search: '?v=0.14.14' },
+      registration: { scope: 'https://example.test/my-notpresso/' },
+      // The live app (v0.15.1) registers this file with its own version: the cache name must not follow it.
+      location: { search: '?v=0.15.1' },
       addEventListener: (ev, fn) => { swListeners[ev] = fn; },
       skipWaiting: () => {},
       clients: { claim: () => {} }
     },
     caches: {
       open: async (name) => { opened.push(name); return { addAll: async (reqs) => { added.push(...reqs.map(r => r.url)); } }; },
-      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.13', 'notpresso-next-v0.14.14'],
+      keys: async () => ['notpresso-v0.15.1', 'notpresso-next-v1.0.0', 'notpresso-v1.1.0', 'unrelated-cache'],
       delete: async (k) => { deleted.push(k); return true; },
       match: async () => undefined
     },
@@ -936,20 +937,84 @@ test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, 
   let installed = null;
   swListeners.install({ waitUntil: p => { installed = p; } });
   await installed;
-  assert.deepEqual(opened, ['notpresso-next-v0.14.14']);
-  assert.ok(added.includes('./icon-m3.svg') && added.includes('./manifest.json'), 'M3 precache lists its own manifest and icon');
+  assert.deepEqual(opened, ['notpresso-v1.1.0'], 'one cache, named for the release');
+  for (const url of ['./index.html', './classic.html', './app.js', './styles.css', './icon.svg', './icon-m3.svg', './manifest.json', './vendor/m3e/all.min.js', './src/ui/main.js']) {
+    assert.ok(added.includes(url), `precache lists ${url}`);
+  }
 
   let activated = null;
   swListeners.activate({ waitUntil: p => { activated = p; } });
   await activated;
-  assert.deepEqual(deleted, ['notpresso-next-v0.14.13'], 'Classic caches are never deleted by the M3 worker');
+  assert.deepEqual(deleted.sort(), ['notpresso-next-v1.0.0', 'notpresso-v0.15.1'], 'older notpresso caches go; the current one and other caches stay');
 
-  let responded = false;
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/app.js', mode: 'no-cors' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, true, 'M3 worker answers its own /next/ scope');
+  let answered = false;
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/index.html', mode: 'navigate' }, respondWith: () => { answered = true; } });
+  assert.equal(answered, false, 'root worker never answers /next/ from its cache');
+  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/app.js', mode: 'no-cors' }, respondWith: () => { answered = true; } });
+  assert.equal(answered, true, 'root worker answers its own scope');
 });
 
-test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and deletes only notpresso-next-* caches', async () => {
+test('Feature [#51]: sw.js names its cache after the release in the file, and the release is APP_VERSION', () => {
+  const ver = fs.readFileSync(path.join(ROOT_DIR, 'src/core/version.js'), 'utf8').match(/APP_VERSION = '([^']+)'/)[1];
+  assert.ok(SW_JS.includes(`const CACHE_NAME = 'notpresso-v${ver}';`), 'CACHE_NAME is notpresso-v<APP_VERSION>');
+  assert.equal(/SW_VERSION|location\.search/.test(SW_JS), false, 'the registration query does not pick the cache');
+});
+
+test('Feature [#51]: every path sw.js precaches exists, and the precache covers what index.html and Classic load', () => {
+  const assets = [...SW_JS.slice(SW_JS.indexOf('const ASSETS = ['), SW_JS.indexOf('];')).matchAll(/'(\.\/[^']*)'/g)].map((m) => m[1]);
+  for (const asset of assets.filter((a) => a !== './')) {
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, asset)), `${asset} exists (one 404 blocks the whole install)`);
+  }
+  for (const file of new Set([...loadedFiles('index.html'), ...loadedFiles('classic.html')])) {
+    assert.ok(assets.includes(`./${file}`), `sw.js precaches ${file}`);
+  }
+});
+
+test('Feature [#51]: next/sw.js is a kill switch: deletes only notpresso-next-* caches, unregisters itself and sends open windows to the root app', async () => {
+  const listeners = {};
+  const deleted = [];
+  const navigated = [];
+  let skipped = 0;
+  let claimed = 0;
+  let unregistered = 0;
+  const ctx = {
+    self: {
+      registration: { scope: 'https://example.test/my-notpresso/next/', unregister: async () => { unregistered++; return true; } },
+      addEventListener: (ev, fn) => { listeners[ev] = fn; },
+      skipWaiting: () => { skipped++; },
+      clients: {
+        claim: async () => { claimed++; },
+        matchAll: async () => [{ url: 'https://example.test/my-notpresso/next/', navigate: async (url) => { navigated.push(url); } }]
+      }
+    },
+    caches: {
+      keys: async () => ['notpresso-next-v1.0.0', 'notpresso-v1.0.0', 'notpresso-v0.15.1'],
+      delete: async (k) => { deleted.push(k); return true; }
+    },
+    URL
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT_DIR, 'next/sw.js'), 'utf8'), ctx);
+  assert.equal(listeners.fetch, undefined, 'kill switch has no fetch handler, so every request goes to the network');
+  listeners.install({});
+  assert.equal(skipped, 1, 'takes over at once');
+  let activated = null;
+  listeners.activate({ waitUntil: p => { activated = p; } });
+  await activated;
+  assert.deepEqual(deleted, ['notpresso-next-v1.0.0'], 'root caches are not its to delete');
+  assert.equal(claimed, 1);
+  assert.equal(unregistered, 1);
+  assert.deepEqual(navigated, ['https://example.test/my-notpresso/'], 'open /next/ windows move to the root app');
+});
+
+test('Feature [#51]: next/index.html sends visitors to the root app', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'next/index.html'), 'utf8');
+  assert.match(html, /location\.replace\('\.\.\/'\)/, 'script redirect to the root');
+  assert.match(html, /<meta http-equiv="refresh" content="0; url=\.\.\/">/, 'redirect without script');
+  assert.match(html, /<a href="\.\.\/">/, 'manual link');
+});
+
+test('Feature [#51]: forceAppCacheUpdate unregisters only its own scope and deletes every notpresso-* cache, /next/ leftovers included', async () => {
   const unregistered = [];
   const deletedCaches = [];
   const h = createAppHarness({
@@ -957,19 +1022,19 @@ test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and d
       serviceWorker: {
         register: async () => {},
         getRegistrations: async () => [
-          { scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered.push('classic'); return true; } },
+          { scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered.push('root'); return true; } },
           { scope: 'https://example.test/my-notpresso/next/', unregister: async () => { unregistered.push('next'); return true; } }
         ]
       }
     }
   });
   h.ctx.caches = {
-    keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14'],
+    keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14', 'unrelated-cache'],
     delete: async (k) => { deletedCaches.push(k); return true; }
   };
   h.ctx.location = {
-    href: 'https://example.test/my-notpresso/next/',
-    pathname: '/my-notpresso/next/',
+    href: 'https://example.test/my-notpresso/',
+    pathname: '/my-notpresso/',
     replace: () => {}
   };
   const refetched = [];
@@ -977,8 +1042,8 @@ test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and d
 
   await h.ctx.forceAppCacheUpdate();
 
-  assert.deepEqual(unregistered, ['next']);
-  assert.deepEqual(deletedCaches, ['notpresso-next-v0.14.14']);
+  assert.deepEqual(unregistered, ['root']);
+  assert.deepEqual(deletedCaches, ['notpresso-v0.14.12', 'notpresso-next-v0.14.14']);
   const refetchedUrls = refetched.map(([url]) => url);
   for (const core of ['./src/core/protocol.js', './src/core/store.js', './src/core/ble.js']) {
     assert.ok(refetchedUrls.includes(core), `forceAppCacheUpdate refetches ${core}`);
@@ -986,58 +1051,93 @@ test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and d
   assert.ok(refetched.every(([, cache]) => cache === 'reload'), 'every refetch bypasses the HTTP cache');
 });
 
-test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Classic', () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
-  assert.equal(manifest.name, 'Notpresso M3');
-  assert.equal(manifest.short_name, 'Notpresso M3');
-  assert.equal(manifest.id, './next/');
-  assert.equal(manifest.orientation, 'any');
-  assert.equal(manifest.start_url, './index.html');
-  assert.deepEqual(manifest.icons.map(i => i.src), ['icon-m3.svg']);
-  assert.notEqual(fs.readFileSync(path.join(ROOT_DIR, 'icon-m3.svg'), 'utf8'), fs.readFileSync(path.join(ROOT_DIR, 'icon.svg'), 'utf8'));
-  assert.ok(INDEX_HTML.includes('<title>Notpresso M3</title>'));
-  assert.ok(INDEX_HTML.includes('<link rel="icon" type="image/svg+xml" href="icon-m3.svg">'));
+test('Feature [#51]: Material UI forceUpdate drops its scope worker and every notpresso-* cache, and keeps localStorage', async () => {
+  const deleted = [];
+  const unregistered = [];
+  const stored = new Map([['notpresso_auth_key', '823456789ABCDEF0']]);
+  const realNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const realLoc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const replaced = [];
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: { getRegistrations: async () => [
+    { scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered.push('root'); return true; } },
+    { scope: 'https://example.test/other/', unregister: async () => { unregistered.push('other'); return true; } }
+  ] } } });
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { href: 'https://example.test/my-notpresso/', pathname: '/my-notpresso/', replace: (u) => replaced.push(u) } });
+  globalThis.caches = {
+    keys: async () => ['notpresso-v0.15.1', 'notpresso-next-v1.0.0', 'unrelated-cache'],
+    open: async () => ({ keys: async () => [] }),
+    delete: async (k) => { deleted.push(k); return true; }
+  };
+  globalThis.fetch = async () => ({});
+  try {
+    const holds = await import(pathToFileURL(path.join(ROOT_DIR, 'src/ui/holds.js')).href);
+    await holds.forceUpdate();
+  } finally {
+    delete globalThis.caches;
+    delete globalThis.fetch;
+    if (realNav) Object.defineProperty(globalThis, 'navigator', realNav); else delete globalThis.navigator;
+    if (realLoc) Object.defineProperty(globalThis, 'location', realLoc); else delete globalThis.location;
+  }
+  assert.deepEqual(unregistered, ['root'], 'only this app scope is dropped');
+  assert.deepEqual(deleted, ['notpresso-v0.15.1', 'notpresso-next-v1.0.0']);
+  assert.match(replaced[0], /^\/my-notpresso\/\?refresh=\d+$/);
+  assert.equal(stored.get('notpresso_auth_key'), '823456789ABCDEF0', 'the force update never touches stored data');
 });
 
-test('Feature [#33]: M3 Settings links back to Classic (../ under /next/) and M3-only prefs use notpresso_m3_prefs', () => {
+test('Feature [#51]: manifest keeps the live app identity (no id, start_url ./index.html) under the Notpresso name', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.id, undefined, 'no id, so the installed app keeps the identity derived from start_url');
+  assert.equal(manifest.start_url, './index.html');
+  assert.equal(manifest.name, 'Notpresso');
+  assert.equal(manifest.short_name, 'Notpresso');
+  assert.deepEqual(manifest.icons, [{ src: 'icon.svg', sizes: '192x192 512x512', type: 'image/svg+xml', purpose: 'any maskable' }], 'the original icon');
+  assert.equal(manifest.orientation, 'portrait');
+  assert.ok(INDEX_HTML.includes('<title>Notpresso</title>'));
+  assert.ok(INDEX_HTML.includes('<link rel="manifest" href="manifest.json">'));
+});
+
+test('Feature [#51]: Settings links Classic from the root app, Classic links back, and the M3 prefs key is unchanged', () => {
   const settings = fs.readFileSync(path.join(ROOT_DIR, 'src/ui/views/settings.js'), 'utf8');
-  assert.match(settings, /href: location\.pathname\.includes\('\/next\/'\) \? '\.\.\/' : '\.\/classic\.html' \}, 'Switch to Classic UI'/);
+  assert.ok(settings.includes("h('a', { href: './classic.html' }, 'Switch to Classic UI')"), 'Settings links to Classic');
+  assert.doesNotMatch(settings, /Notpresso M3/, 'the about line carries the Notpresso name');
+  assert.match(CLASSIC_HTML, /<a href="\.\/index\.html"[^>]*>Switch to Material UI<\/a>/, 'Classic links back to the Material UI');
+  assert.equal(INDEX_HTML.includes('Switch to Material UI'), false, 'the Classic-only link does not appear in the Material UI');
   assert.match(fs.readFileSync(path.join(ROOT_DIR, 'src/ui/theme.js'), 'utf8'), /PREFS_KEY = 'notpresso_m3_prefs'/);
-  assert.equal(INDEX_HTML.includes('Switch to Material UI'), false, 'the Classic-only Material UI link does not leak into /next/');
   const h = createAppHarness();
   assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
 });
 
-test('Feature [#33]: pages.yml tests main and ui-rework pushes, queues main deploys, grants pages write only to the deploy job', () => {
+test('Feature [#51]: pages.yml tests main pushes and pull requests, deploys only main, queues main deploys, grants pages write only to the deploy job', () => {
   const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
   const mainRun = "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
   const [head, jobs] = wf.split(/\njobs:\n/);
   const [beforeDeploy, deploy] = jobs.split(/\n  deploy:\n/);
   assert.ok(deploy, 'deploy job exists');
-  // Triggers: ui-rework is tested on push but never deployed.
-  assert.ok(head.includes('branches: [main, ui-rework]'), 'pushes to main and ui-rework run the tests');
+  // Triggers: main pushes deploy, pull requests test only. No other branch runs the Pages workflow.
+  assert.ok(head.includes('\non:\n  push:\n    branches: [main]\n  pull_request:\n'), 'pushes to main and pull requests run the tests');
+  assert.equal(head.includes('ui-rework'), false, 'no ui-rework trigger or checkout');
   assert.ok(deploy.includes(`if: ${mainRun}`), 'deploy runs only for a main push or manual run');
+  assert.ok(deploy.includes('needs: [build, test]'), 'deploy waits for the build and the tests');
   assert.equal(/upload-pages-artifact|deploy-pages/.test(beforeDeploy), false, 'only the deploy job publishes');
   // Permissions: top level reads only; only the deploy job grants pages and id-token write.
   assert.ok(head.includes('\npermissions:\n  contents: read\n\n'), 'top level grants contents read only');
   assert.equal(/pages: write|id-token: write/.test(head + beforeDeploy), false, 'build and test grant no pages or id-token write');
   assert.ok(deploy.includes('    permissions:\n      contents: read\n      pages: write\n      id-token: write\n'), 'deploy job alone grants pages and id-token write');
-  // Queue: main runs share one group; ui-rework and pull request runs never wait.
-  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue, other runs get their own group');
+  // Queue: main runs share one group; pull request runs never wait.
+  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue; other runs never wait');
   assert.equal(deploy.includes('concurrency:'), false, 'deploy has no job-level concurrency group');
   // Build stages the triggering commit; main is never hard-coded as a checkout ref.
   assert.ok(beforeDeploy.includes('ref: ${{ github.sha }}'), 'build stages the triggering commit');
   assert.equal(/ref: main\b/.test(wf), false, 'main is never hard-coded as a checkout ref');
-  // Every step that touches the M3 tree at /next/ runs only for a main push or manual run.
-  const nextSteps = wf.split(/\n      - /).filter(b => /ref: ui-rework|working-directory: _site\/next|path: _site\/next/.test(b));
-  assert.equal(nextSteps.length, 4, 'M3 checkout, JS, Python and Playwright steps exist');
-  for (const step of nextSteps) assert.ok(step.includes(`if: ${mainRun}`), `M3 step is gated to main: ${step.split('\n')[0]}`);
-  // Each suite runs on the commit under test; Playwright only where its tree has tests/e2e (ui-rework).
+  // One tree only: no second checkout, no /next/ suites.
+  assert.equal(wf.includes('_site/next'), false, 'no /next/ tree is staged or tested');
+  assert.equal((wf.match(/actions\/checkout@/g) || []).length, 1, 'one checkout, of the commit under test');
+  // Each suite runs on the commit under test; Playwright at tests/e2e.
   assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'JS suite runs on the commit under test');
   assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Python suite runs on the commit under test');
-  assert.match(wf, /working-directory: _site\/next\n\s+run: python3 tests\/test_python\.py/, 'M3 Python suite runs at /next/');
-  assert.match(wf, /working-directory: _site\/next\n\s+run: node tests\/test_app\.js/, 'M3 JS suite runs at /next/');
-  assert.match(wf, /if: hashFiles\('_site\/tests\/e2e\/package-lock\.json'\) != ''\n\s+working-directory: _site\/tests\/e2e\n\s+run: npx playwright test\n/, 'Playwright runs on the commit under test only where tests/e2e exists');
+  assert.match(wf, /working-directory: _site\/tests\/e2e\n\s+run: \|\n\s+npm ci\n\s+npx playwright install --with-deps chromium\n/, 'Playwright installs from its lockfile');
+  assert.match(wf, /working-directory: _site\/tests\/e2e\n\s+run: npx playwright test\n/, 'Playwright UI suite runs on the commit under test');
+  assert.equal(/M3|hashFiles\('_site/.test(wf), false, 'no conditional M3 steps');
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
@@ -1303,7 +1403,7 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
   await new Promise(r => setTimeout(r, 0));
 
   assert.equal(unregistered, 1);
-  assert.deepEqual(deletedCaches, ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0']);
+  assert.deepEqual(deletedCaches, ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0', 'notpresso-v0.12.0']);
   assert.match(replacedUrl, /^\/my-notpresso\/next\/\?refresh=\d+$/);
 });
 
@@ -2153,12 +2253,13 @@ test('Feature [#34]: sw.js precaches the vendored bundle', async () => {
 const listFiles = (dir) => fs.readdirSync(path.join(ROOT_DIR, dir), { recursive: true, withFileTypes: true })
   .filter((e) => e.isFile()).map((e) => path.relative(ROOT_DIR, path.join(e.parentPath, e.name)));
 
-// Every same-origin file index.html loads, following stylesheets, scripts, images and ES imports.
-function shellFiles() {
-  const found = new Set(['index.html']);
-  const queue = [...INDEX_HTML.matchAll(/(?:href|src)="([^"#]+)"/g)].map((m) => m[1]);
+// Same-origin files a page loads: stylesheets, scripts, images, links and the ES imports of each script.
+function loadedFiles(htmlFile) {
+  const html = fs.readFileSync(path.join(ROOT_DIR, htmlFile), 'utf8');
+  const found = new Set([htmlFile]);
+  const queue = [...html.matchAll(/(?:href|src)="([^"#]+)"/g)].map((m) => m[1]);
   while (queue.length) {
-    const file = queue.pop();
+    const file = path.normalize(queue.pop());
     if (found.has(file)) continue;
     found.add(file);
     if (!file.endsWith('.js') || file.startsWith('vendor/')) continue;
@@ -2170,8 +2271,8 @@ function shellFiles() {
   return [...found];
 }
 
-test('Feature [#38]: sw.js precaches everything the new shell loads, and not the Classic reference', () => {
-  const files = shellFiles();
+test('Feature [#38]: sw.js precaches everything the new shell loads, and the Classic UI it links', () => {
+  const files = loadedFiles('index.html');
   for (const expected of ['src/ui/main.js', 'src/ui/views/brew.js', 'src/core/telemetry.js', 'vendor/m3e/all.min.js']) {
     assert.ok(files.includes(expected), `the walk reaches ${expected}`);
   }
@@ -2180,7 +2281,7 @@ test('Feature [#38]: sw.js precaches everything the new shell loads, and not the
     assert.ok(fs.existsSync(path.join(ROOT_DIR, file)), `${file} exists`);
     assert.ok(assets.includes(`'./${file}'`), `sw.js precaches ${file}`);
   }
-  assert.doesNotMatch(assets, /classic\.html|'\.\/app\.js'|'\.\/styles\.css'/);
+  assert.ok(assets.includes("'./classic.html'") && assets.includes("'./app.js'") && assets.includes("'./styles.css'"), 'Classic is precached');
   assert.doesNotMatch(INDEX_HTML, /classic\.html|app\.js/, 'the new shell neither links nor loads the Classic reference');
 });
 

@@ -78,7 +78,9 @@ All BLE GATT protocol details, bitfield specifications, and hardware state machi
 1. Open your GitHub Pages HTTPS URL (`https://<username>.github.io/notpresso-alternative/`) in **Chrome** on your Samsung S24 Ultra.
 2. Tap the **⚙️ Settings** icon, paste your 16-char Auth Key (or 32-char DB hash), and tap **Save Auth Key**.
 3. Tap **Connect**, select your Nespresso Expert, and brew!
-4. Optional: Tap Chrome's three-dot menu → **"Install app"** to add Notpresso Expert to your home screen for 100% offline use.
+4. Optional: Tap Chrome's three-dot menu → **"Install app"** to add Notpresso to your home screen for 100% offline use.
+5. The Classic UI stays: **⚙️ Settings → Switch to Classic UI** (and **Switch to Material UI** on the Classic page).
+6. Installed from the old `/next/` address? Open it once while online; it moves to the main address and its old copy is removed.
 
 ### Method B: Sideload the Native Android APK (`android-apk` branch)
 If you want native Android BLE bonding (`createBond()`), background service resilience, and zero browser prompts, check out the `android-apk` branch and install `notpresso-expert-debug.apk`.
@@ -89,18 +91,20 @@ If you want native Android BLE bonding (`createBond()`), background service resi
 
 ```text
 my-notpresso/
-├── index.html                # Material 3 app shell (loads src/ui/main.js)
+├── index.html                # Material 3 app shell at / (loads src/ui/main.js)
 ├── src/
 │   ├── core/                 # DOM-free: protocol, store, ble, session, telemetry, version (`APP_VERSION` single source of truth)
 │   └── ui/                   # Shell plus one module per view in ui/views/ (mount contract in ui/context.js)
-├── classic.html, app.js, styles.css  # Previous UI, kept only as the porting reference until promotion (not precached)
-├── manifest.json             # PWA configuration for Add-to-Homescreen
-├── sw.js                     # Offline caching Service Worker (versioned via `sw.js?v=APP_VERSION`)
+├── classic.html, app.js, styles.css  # Classic UI: precached, works offline, linked from Settings
+├── next/                     # Old /next/ address: sw.js removes its caches, index.html redirects to ../
+├── manifest.json             # PWA configuration for Add-to-Homescreen (identity kept from the first release)
+├── sw.js                     # Offline caching Service Worker (cache `notpresso-v<APP_VERSION>`, precaches both UIs)
 ├── server.py                 # Optional local Python server with Wi-Fi IP display
 ├── RELEASE_NOTES.md          # User-facing upgrade highlights ("What's in it for me?") & per-version technical changelog
 ├── scripts/
 │   └── extract_auth_key.py   # Extracts 16-char BLE Auth Key from nespresso.ab / SQLite DB
 ├── tests/
+│   ├── e2e/                  # Playwright UI suite for both UIs (fake machine, phone and cover-screen sizes)
 │   ├── test_app.js           # Zero-dependency Node unit, DOM & bug-fix regression suite
 │   └── test_python.py        # Python unittest suite for server.py and extract_auth_key.py
 └── documentation/            # Complete reverse-engineered BLE protocol docs & NespressoExpertEN350G.pdf manual

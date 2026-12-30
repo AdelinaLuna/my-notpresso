@@ -1,16 +1,15 @@
 {
-  "id": "./next/",
-  "name": "Notpresso M3",
-  "short_name": "Notpresso M3",
-  "description": "Material 3 Expressive offline Bluetooth Low Energy controller for Nespresso Expert EN 350.G",
+  "name": "Notpresso",
+  "short_name": "Notpresso",
+  "description": "Standalone offline Bluetooth Low Energy controller for Nespresso Expert EN 350.G",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "any",
+  "orientation": "portrait",
   "background_color": "#101216",
   "theme_color": "#101216",
   "icons": [
     {
-      "src": "icon-m3.svg",
+      "src": "icon.svg",
       "sizes": "192x192 512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"

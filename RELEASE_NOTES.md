@@ -9,7 +9,7 @@ Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in
 High-level user benefits across meaningful releases (newest first):
 
 - **`v1.1.0`** — Each Brew preset card remembers the last brew you started from it. Its line says **Last used** instead of **Default**, its one-tap button brews that choice again, and **Reset default** forgets it. A new Settings switch, **Remember last used choices** (on by default), turns this off and forgets every choice. Nothing is sent to the machine.
-- **`v1.0.0`** — A new **Material UI** with four tabs (Brew, Craft, Saved, Machine), Auto, Light and Dark themes, temperature picks that read **Warm ~80°C / Hot ~85°C / Max ~90°C** where they fit, and optional drink icons with a brew animation. Saved recipes, dial sizes and the auth key are kept, and the Classic UI stays one tap away in Settings.
+- **`v1.0.0`** — A new **Material UI** with four tabs (Brew, Craft, Saved, Machine), Auto, Light and Dark themes, temperature picks that read **Warm ~80°C / Hot ~85°C / Max ~90°C** where they fit, and optional drink icons with a brew animation. Saved recipes, dial sizes and the auth key are kept, and the Classic UI stays one tap away in Settings. An installed `/next/` copy needs one online open to move to the new address.
 - **`v0.15.1`** — Try the new **Material UI** beside this app: **Settings → Switch to Material UI**. This app stays as it is; both use the same saved recipes, dial sizes and auth key. Each keeps its own offline copy.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
 - **`v0.14.15`** — The M3 component test page (`/m3e-test.html`) shows nav bar icons, keeps its theme and slider value across reloads, closes its bottom sheet on Android Back, keeps the sheet's last item above the bottom toolbar, and fits its nav bar on 360px and 412px screens (the page no longer scrolls sideways).
@@ -42,7 +42,7 @@ High-level user benefits across meaningful releases (newest first):
 
 ## 2. Detailed Technical Changelog (Per-Version)
 
-> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage. A release bumps `src/core/version.js`, plus both the first-line comment and `CACHE_NAME` in `sw.js`.
 
 ### `v1.1.0` — `2026-12-30`
 - **`src/ui/views/brew.js`, `src/ui/theme.js`, `src/ui/views/settings.js`, `src/ui/context.js`**: A preset card remembers the volumes, temperatures and stage order of each brew that started from it, per device, in `notpresso_m3_prefs.lastUsed`. Its line reads `Last used …`, and its one-tap button brews that choice. **Reset default** forgets it. The Settings switch **Remember last used choices** (on by default) forgets every choice when turned off, and nothing is stored while it is off.
@@ -54,6 +54,12 @@ High-level user benefits across meaningful releases (newest first):
 - **`src/core/`**: Protocol, storage, Bluetooth, brewing and dial logic moved into DOM-free ES modules that both UIs use.
 - **Fixes**: A Stop that fails as stage 2 launches closes the brew sheet; offline descale preparation names the water hardness picked on Machine; Classic and Material UI link to each other.
 - **`sw.js`, `manifest.json`**: The shell and the manual are precached for offline use.
+- **`sw.js`**: One worker at `/` precaches both UIs in `notpresso-v1.0.0` and deletes every older `notpresso-*` cache, including the old `/next/` ones. Requests under `/next/` go to the network. The cache name is fixed per release, not read from the `?v=` registration URL, so an installed app cannot install this release into its old cache.
+- **`next/sw.js`, `next/index.html`**: Kill switch for the old `/next/` address. An installed `/next/` app stops serving its stale page, removes its own caches and worker, and opens the app at `/`. Visitors without a worker are redirected to `../`.
+- **`classic.html`, `app.js`, `styles.css`**: Classic is precached and works offline. Settings links to it, and it links back.
+- **`manifest.json`**: Same identity as the first release (no `id`, `start_url` `./index.html`, `icon.svg`), so installed copies update rather than duplicate. The name is now "Notpresso".
+- **Upgrade**: Stored data is not touched: saved recipes, dial sizes, the auth key and preferences keep their keys and formats. An installed copy shows the Material UI on its second open, after the background update.
+- **`.github/workflows/pages.yml`**: Pages publishes one tree, `main` at `/`. Tests gate the deploy; pull requests run them without deploying.
 - **Verification**: Node byte tests, Python tests and Playwright on phone and cover-screen sizes, against a fake machine.
 
 ### `v0.15.1` — `2026-12-30`
