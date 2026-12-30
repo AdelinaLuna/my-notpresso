@@ -142,4 +142,4 @@ This project stands on the shoulders of several excellent open-source projects a
 
 ## 8. License
 
-Distributed under the [WTFPL](http://www.wtfpl.net/) (version 2). See `LICENSE`. Third-party material keeps its own licence: see [Assets and third-party material](#assets-and-third-party-material).
+Distributed under the [WTFPL](http://www.wtfpl.net/) (version 2). **No warranty: use at your own risk.** See `LICENSE`. Third-party material keeps its own licence: see [Assets and third-party material](#assets-and-third-party-material).
