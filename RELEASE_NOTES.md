@@ -1,6 +1,6 @@
 # Notpresso Expert — Release Notes
 
-Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in `app.js` across every major, minor, and patch release.
+Version history for **Notpresso Expert (`EN 350.G`)**, tracking `APP_VERSION` in `src/core/version.js` across every major, minor, and patch release.
 
 ---
 
@@ -10,6 +10,8 @@ High-level user benefits across meaningful releases (newest first):
 
 - **`v0.15.1`** — Try the new **Material UI** beside this app: **Settings → Switch to Material UI**. This app stays as it is; both use the same saved recipes, dial sizes and auth key. Each keeps its own offline copy.
 - **`v0.15.0`** — Stop really stops: no second stage or late brew after Stop, a clear message if Stop fails, and one drink per tap. Dial sizes can no longer land on the wrong dial, **Read from Machine** works, and **Update Existing** changes the right recipe. Installed apps now update by themselves again; saved recipes, dial sizes and the auth key are kept.
+- **`v0.14.15`** — The M3 component test page (`/m3e-test.html`) shows nav bar icons, keeps its theme and slider value across reloads, closes its bottom sheet on Android Back, keeps the sheet's last item above the bottom toolbar, and fits its nav bar on 360px and 412px screens (the page no longer scrolls sideways).
+- **`v0.14.14`** — Force-refresh (logo hold) and Service Worker updates no longer wipe the offline cache or registration of the upcoming `/next/` UI.
 - **`v0.14.13`** — Shows a live 10-minute countdown after emptying the system (the machine is blocked by hardware) and adds an Emptying System / Frost Protection guide.
 - **`v0.14.12`** — Auth Key extractor writes a safer `.env` file from backup values.
 - **`v0.14.11`** — Auth Key extractor no longer passes terminal control characters from backup files to your screen.
@@ -38,7 +40,7 @@ High-level user benefits across meaningful releases (newest first):
 
 ## 2. Detailed Technical Changelog (Per-Version)
 
-> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `app.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
+> **Maintenance rule:** Every patch, minor, or major increment of `APP_VERSION` in `src/core/version.js` receives an entry below detailing commits, protocol/UI changes, and verification coverage.
 
 ### `v0.15.1` — `2026-12-30`
 - **`sw.js`, `app.js` (offline cache)**: The service worker and the logo-hold update leave the `/next/` offline cache and registration alone, and `/next/` requests pass through.
@@ -46,11 +48,20 @@ High-level user benefits across meaningful releases (newest first):
 - **`.github/workflows/pages.yml`**: Pages publishes `main` at `/` and `ui-rework` at `/next/`, only after both pass their tests. Main runs deploy in order, and only the deploy job can publish. After a `ui-rework` change, run `gh workflow run pages.yml --ref main`.
 
 ### `v0.15.0` — `2026-12-29`
-- **`app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
-- **`app.js` (dial sizes)**: The connect-time read of the six slots and user reads or saves never interleave. **Read from Machine** applies the value it reads. A save that could not be read back is reported as unconfirmed and not stored.
-- **`app.js` (recipes)**: The Custom and Bloom tabs each update only the recipe they loaded and keep a rename. The restore confirmation says that own recipes are deleted. Cancel timer asks to connect when disconnected.
+- **`src/core/brew.js`, `app.js` (brewing)**: Stop, a rejected command, a disconnect or a new start cancels every waiting brew write (split stage 2, custom recipe, rinse, scheduled custom brew) and drops the pending stage 2 and soak timer. One start at a time, so a double tap sends one brew. A failed Stop shows "Stop failed" and keeps the Stop button. The collapsed Great Americano card brews the volumes it shows.
+- **`src/core/dial.js`, `src/core/session.js`, `app.js` (dial sizes)**: The connect-time read of the six slots and user reads or saves never interleave. **Read from Machine** applies the value it reads. A save that could not be read back is reported as unconfirmed and not stored.
+- **`src/core/drinks.js`, `src/core/craft.js`, `app.js` (recipes)**: The Custom and Bloom tabs each update only the recipe they loaded and keep a rename. The restore confirmation says that own recipes are deleted. Cancel timer asks to connect when disconnected.
 - **`sw.js`**: Carries the release version, checked by a test, so installed apps notice every release. No change to stored data or its format.
 - **`tests/test_app.js`**: 82 new regression tests. Not verified on a real machine.
+
+### `v0.14.15` — `2026-12-28`
+- **`m3e-test.html`**: Nav bar items get inline Material Icons SVGs (Apache-2.0, credited in the README). Theme and slider value persist under `localStorage` key `notpresso_m3_prefs`. An open bottom sheet owns one history entry, so Android Back closes it and closing by any other route leaves no stale entry. The sheet reserves 56px plus the safe area at the bottom; the 56px is an assumed toolbar height, not measured on a device.
+- **`tests/e2e/specs/m3e-test-page.spec.js`**: Specs for each change above, at the phone and Cover Screen viewports, plus a width check at 412px and 360px. The nav bar item width token is 80px (four 112px items needed 448px).
+- **Service worker**: the bump changes the `sw.js?v=` registration and the `notpresso-next-v0.14.15` cache, so installed copies fetch the new `m3e-test.html` on the next load.
+
+### `v0.14.14` — `2026-12-28`
+- **`sw.js`, `app.js`, `tests/test_app.js`**: `sw.js` `activate` and the 3s logo-hold `forceAppCacheUpdate()` keep `notpresso-next-*` caches and the `/next/` service worker registration; `sw.js` `fetch` skips `/next` and `/next/` requests so the Classic SW never serves the old page there. New tests cover both paths.
+- **`tests/e2e/`, `.github/workflows/pages.yml`**: Playwright UI suite runs against a fake EN 350.G injected as `navigator.bluetooth`, at the phone and 360×374 Cover Screen viewports. Covers connect, brew, saved recipes, machine read/write, and post-emptying lockout. The `test` CI job runs it after the Node and Python suites.
 
 ### `v0.14.13` — `2026-12-28`
 - **`app.js`, `index.html`, `styles.css`, `tests/test_app.js`**: Starts a 10-minute emptying lockout on the `06aa3a12` transition `7 (STEAM_OUT) -> 9 (POWER_SAVE)`, persisted in `localStorage` (`notpresso_emptying_lockout_until`) and shown as a live mm:ss warning on the main screen; screen readers get only the start and end messages. The LED banner no longer shows "Standby / OFF" during the lockout. Adds the "Emptying the System / Frost Protection" guide card beside the Descaling Guide (Manual p. 16).
