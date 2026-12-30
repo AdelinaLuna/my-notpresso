@@ -135,11 +135,11 @@ This project stands on the shoulders of several excellent open-source projects a
 ### Assets and third-party material
 
 * **App icon:** the cup glyph is `free_breakfast` from [Google Material Icons](https://github.com/google/material-design-icons) (Apache License 2.0). The white-cup-on-teal look is inspired by the icon of the [Caffeine](https://play.google.com/store/apps/details?id=moe.zhs.caffeine) app (`moe.zhs.caffeine`); its artwork is not copied into this repository.
-* **User manual:** `documentation/NespressoExpertEN350G.pdf` is the official manual, copyright of its owner. It is not covered by this project's MIT License.
+* **User manual:** `documentation/NespressoExpertEN350G.pdf` is the official manual, copyright of its owner. It is not covered by this project's license.
 * **Trademarks:** Nespresso is a trademark of its owner. This is an unofficial project, not affiliated with or endorsed by Nespresso.
 
 ---
 
 ## 8. License
 
-Distributed under the MIT License. See `LICENSE` for details.
+Distributed under the [WTFPL](http://www.wtfpl.net/) (version 2). See `LICENSE`. Third-party material keeps its own licence: see [Assets and third-party material](#assets-and-third-party-material).
