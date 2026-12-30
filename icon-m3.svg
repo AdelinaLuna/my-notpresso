@@ -1,0 +1,7 @@
+<!-- Notpresso M3 app icon: Classic cup glyph (see icon.svg) on a Material 3 primary tone with an "M3" badge. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" fill="#6750A4"/>
+  <path transform="translate(12 12)" fill="#fff" d="M20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 5h-2V5h2v3zM4 19h16v2H4z"/>
+  <rect x="26" y="34" width="20" height="12" rx="6" fill="#EADDFF"/>
+  <text x="36" y="43" font-family="Arial, sans-serif" font-size="9" font-weight="700" text-anchor="middle" fill="#21005D">M3</text>
+</svg>
