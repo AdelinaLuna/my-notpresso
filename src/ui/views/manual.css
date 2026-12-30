@@ -1,0 +1,37 @@
+/* Manual dialog: full screen on phones, a large dialog where there is room. */
+#manual {
+  --m3e-dialog-min-width: 100%;
+  --m3e-dialog-max-width: 100%;
+  --m3e-dialog-max-height: 100%;
+  --m3e-dialog-shape: 0;
+  --m3e-dialog-header-font-size: 1.25rem;
+}
+.manual { display: flex; flex-direction: column; gap: 8px; min-height: calc(100dvh - 100px); overflow-wrap: anywhere; }
+.manual m3e-form-field { --m3e-form-field-width: 100%; margin-top: 8px; }
+.manual-jumps { overflow-x: auto; flex: none; padding-block: 4px; }
+.manual-jumps m3e-filter-chip-set { width: max-content; }
+.manual-modes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.manual a { color: var(--md-sys-color-primary); }
+.manual h3 { margin: 8px 0; font-size: 1rem; font-weight: 500; color: var(--md-sys-color-on-surface); }
+.manual ul, .manual ol { margin: 0; padding-inline-start: 20px; }
+.manual li { margin-bottom: 4px; }
+.manual strong { color: var(--md-sys-color-on-surface); }
+.manual-table { overflow-x: auto; margin-top: 8px; }
+.manual table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.manual th, .manual td { border: 1px solid var(--md-sys-color-outline-variant); padding: 4px; text-align: start; vertical-align: top; overflow-wrap: normal; }
+/* Keep "< 5" on one line in the five-column hardness table. */
+.manual tr > :first-child:nth-last-child(5) ~ :nth-child(-n+3) { white-space: nowrap; }
+.manual-pdf { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.manual-pdf p { margin: 0; }
+.manual-pdf iframe { flex: 1; min-height: 16rem; border: 0; }
+
+@media (min-width: 600px) and (min-height: 500px) {
+  #manual {
+    --m3e-dialog-min-width: min(840px, 100% - 48px);
+    --m3e-dialog-max-width: 840px;
+    --m3e-dialog-max-height: calc(100% - 48px);
+    --m3e-dialog-shape: 28px;
+  }
+  .manual { min-height: calc(100dvh - 160px); }
+  .manual-jumps m3e-filter-chip-set { width: auto; }
+}
