@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Notpresso M3</title>
+  
+  <!-- PWA & Mobile Meta Tags -->
+  <meta name="theme-color" content="#101216">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Notpresso M3">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="icon-m3.svg">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div id="btnLogoRefresh" class="logo-icon" role="button" tabindex="0" title="Hold 3s to force app &amp; cache update">
+          <img src="icon.svg" alt="">
+          <span id="logoHoldCountdown" class="logo-hold-countdown hidden">3s</span>
+        </div>
+        <div>
+          <h1>Notpresso <span id="badgeAppVersion" class="badge-version"></span></h1>
+          <p id="envSubtitle" class="subtitle">EN 350.G Offline BLE Controller</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnManual" class="icon-btn" title="Official User Manual (EN 350.G)">📖</button>
+        <button id="btnSettings" class="icon-btn" title="Settings & Auth Key">⚙️</button>
+        <button id="btnLogs" class="icon-btn" title="BLE Packet Inspector">📡</button>
+      </div>
+    </header>
+
+    <!-- Connection Banner -->
+    <section class="card connection-card">
+      <div class="conn-status-row">
+        <div class="status-indicator">
+          <span id="connDot" class="status-dot disconnected"></span>
+          <div>
+            <span id="connStatusText" class="status-label">Disconnected</span>
+            <div id="deviceSubtext" class="status-subtext">Tap Connect to scan for Expert EN 350.G</div>
+          </div>
+        </div>
+        <button id="btnConnect" class="btn btn-connect">
+          <span class="btn-icon">⚡</span>
+          <span id="btnConnectText">Connect</span>
+        </button>
+      </div>
+
+      <!-- Quick Telemetry Chips (visible when connected) -->
+      <div id="telemetryRow" class="telemetry-row hidden">
+        <div class="chip">
+          <span class="chip-label">Machine</span>
+          <span id="chipMachineState" class="chip-val">Ready</span>
+        </div>
+        <div class="chip">
+          <span class="chip-label">Slider</span>
+          <span id="chipSliderState" class="chip-val">--</span>
+        </div>
+        <div class="chip">
+          <span class="chip-label">Auth / Stock</span>
+          <span id="chipPairingState" class="chip-val">--</span>
+        </div>
+      </div>
+
+      <!-- Live Plain-Text LED Telematics Interpreter -->
+      <div id="ledTelematicsBanner" class="led-banner hidden">
+        <div class="led-banner-main">
+          <span id="ledBannerDot" class="led-dot led-ok"></span>
+          <div>
+            <div id="ledBannerTitle" class="led-banner-title">Steady Lights — Machine is Ready</div>
+            <div id="ledBannerDesc" class="led-banner-desc">All sensors normal. Ready to brew.</div>
+          </div>
+        </div>
+        <button type="button" id="btnJumpToDescale" class="btn-xs hidden">Descale Guide ↗</button>
+      </div>
+
+      <!-- Post-emptying lockout. Banner is not a live region; #emptyingLockoutAnnounce (sr-only, role=status) carries start/restore/end messages only. -->
+      <div id="emptyingLockoutBanner" class="alert alert-warning hidden" style="margin-top:10px;">
+        <strong>Machine blocked after emptying.</strong>
+        Hardware blocks brewing (buttons and BLE) until the timer ends.
+        <span id="emptyingLockoutCountdown" style="display:block; font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:4px;">10:00</span>
+      </div>
+      <p id="emptyingLockoutAnnounce" class="sr-only" role="status"></p>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="tab-presets">Presets</button>
+      <button class="nav-tab" data-tab="tab-custom">Custom</button>
+      <button class="nav-tab" data-tab="tab-bloom">Bloom/Clean</button>
+      <button class="nav-tab" data-tab="tab-saved">Library & Favorites</button>
+      <button class="nav-tab" data-tab="tab-machine">Machine</button>
+    </nav>
+
+    <!-- TAB 1: PRESETS & SCHEDULED BREW -->
+    <main id="tab-presets" class="tab-pane active">
+      <!-- Drink Grid (Hot Water first, tap card body to expand ad-hoc volume & temp options) -->
+      <div class="drink-grid">
+        <div class="drink-card" data-drink="hotwater" data-size="4">
+          <div class="drink-card-main">
+            <div class="drink-icon">💧</div>
+            <div class="drink-info">
+              <div class="drink-name">Hot Water <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">Clean Bypass Spout (Default 250 ml • Max 90°C)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Dispense</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+
+        <div class="drink-card" data-drink="ristretto" data-size="0">
+          <div class="drink-card-main">
+            <div class="drink-icon">☕</div>
+            <div class="drink-info">
+              <div class="drink-name">Ristretto <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">Rotary Dial Preset (Default 25 ml)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Brew</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+
+        <div class="drink-card" data-drink="espresso" data-size="1">
+          <div class="drink-card-main">
+            <div class="drink-icon">☕</div>
+            <div class="drink-info">
+              <div class="drink-name">Espresso <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">Rotary Dial Preset (Default 40 ml)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Brew</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+
+        <div class="drink-card" data-drink="lungo" data-size="2">
+          <div class="drink-card-main">
+            <div class="drink-icon">☕</div>
+            <div class="drink-info">
+              <div class="drink-name">Lungo <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">Rotary Dial Preset (Default 110 ml)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Brew</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+
+        <div class="drink-card" data-drink="americano" data-size="5">
+          <div class="drink-card-main">
+            <div class="drink-icon">☕💧</div>
+            <div class="drink-info">
+              <div class="drink-name">Americano <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">Rotary Dial Preset (25ml + 125ml)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Brew</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+
+        <div id="btnGreatAmericanoPreset" class="drink-card" data-drink="great-americano">
+          <div class="drink-card-main">
+            <div class="drink-icon">💧☕</div>
+            <div class="drink-info">
+              <div class="drink-name">Great Americano XL <span class="drink-chevron" aria-hidden="true">▾</span></div>
+              <div class="drink-vol">160ml Water (Warm 80°C) → 40ml Coffee (Max 90°C)</div>
+            </div>
+            <button type="button" class="action-tag btn-preset-quick">Brew</button>
+          </div>
+          <div class="drink-expand-panel hidden"></div>
+        </div>
+      </div>
+
+      <!-- Favorite & Suggested Recipes (Curated from Nespresso App + Custom) -->
+      <div class="card" style="margin-top:14px;">
+        <div class="slider-header">
+          <label class="card-title" style="margin-bottom:0;">⭐ My Favorites & Suggestions</label>
+          <button type="button" id="btnJumpToLibrary" class="btn-xs">Manage in Library ↗</button>
+        </div>
+        <p class="card-desc" style="margin-top:4px;">1-tap custom brews calibrated to your taste. Hold and drag items to reorder, or manage anytime in Library.</p>
+        <div id="homeFavoritesList" class="home-favorites-grid">
+          <!-- Rendered dynamically from state.savedRecipes -->
+        </div>
+      </div>
+
+      <!-- Hardware Delayed / Scheduled Brew Card (03 05 07 04 <uint32_sec> <temp> <id> + 06aa3a32) -->
+      <div class="card">
+        <div class="slider-header">
+          <label class="card-title" style="margin-bottom:0;">⏰ Hardware Scheduled Brew Timer</label>
+          <span id="badgeScheduleStatus" class="mini-pill">Idle</span>
+        </div>
+        <p class="card-desc" style="margin-top:4px;">Runs on the machine's internal hardware countdown timer (even if your phone disconnects).</p>
+
+        <div class="schedule-row">
+          <select id="selectScheduleDrink" class="styled-input" style="flex:1.2;">
+            <option value="1">Espresso (0x01)</option>
+            <option value="2">Lungo (0x02)</option>
+            <option value="5">Americano (0x05)</option>
+            <option value="0">Ristretto (0x00)</option>
+            <option value="4">Hot Water (0x04)</option>
+            <option value="7">Current Custom Recipe (0x07)</option>
+          </select>
+          <select id="selectScheduleDelay" class="styled-input" style="flex:1;">
+            <option value="60">In 1 min</option>
+            <option value="300">In 5 min</option>
+            <option value="900" selected>In 15 min</option>
+            <option value="1800">In 30 min</option>
+            <option value="3600">In 1 hour</option>
+            <option value="7200">In 2 hours</option>
+          </select>
+        </div>
+
+        <div class="btn-row" style="margin-top:10px;">
+          <button id="btnScheduleBrew" class="btn btn-primary" style="flex:1; padding:10px;">⏰ Set Machine Timer</button>
+          <button id="btnReadSchedule" class="btn btn-outline" style="flex:0.8; padding:10px;">Read (3a32)</button>
+          <button id="btnCancelSchedule" class="btn btn-outline" style="flex:0.6; padding:10px;">Cancel</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 2: CUSTOM RECIPE & SPLIT-TEMP BUILDER -->
+    <main id="tab-custom" class="tab-pane">
+      <div class="card recipe-builder-card">
+        <div class="slider-header">
+          <h2 class="card-title" style="margin-bottom:0;">Craft Custom Recipe</h2>
+          <button id="btnLoadGreatAmericano" class="btn-xs">⚡ Load Great Americano</button>
+        </div>
+        <p class="card-desc" style="margin-top:4px;">Exact 1 ml control (<code>0</code> or <code>15–130 ml</code> Coffee + <code>0</code> or <code>25–300 ml</code> Water = up to <code>430 ml</code>). Tap Swap Stage Order to flip Coffee vs Water first, and pick each stage temperature independently.</p>
+
+        <!-- Two-Stage Custom Builder (#18) -->
+        <div id="customStagesList" class="preset-stages-list">
+          <!-- Stage Card: Coffee -->
+          <div id="customStageCoffee" class="preset-stage-item" data-stage="coffee">
+            <div class="preset-stage-body">
+              <div class="slider-header" style="margin-bottom:0;">
+                <label class="form-label"><span id="badgeCustomCoffeeOrder" class="stage-order-badge">1st</span> ☕ Coffee Extraction (<code>0</code> or <code>15–130 ml</code>)</label>
+                <div class="stepper-wrap">
+                  <button type="button" class="btn-step" data-target="coffee" data-delta="-1">−</button>
+                  <span id="valCoffeeMl" class="slider-badge">40 ml</span>
+                  <button type="button" class="btn-step" data-target="coffee" data-delta="1">+</button>
+                </div>
+              </div>
+              <input type="range" id="sliderCoffeeMl" min="0" max="130" step="1" value="40" class="styled-slider">
+              <div class="quick-chips-row">
+                <button type="button" class="chip-btn" data-coffee="0">0ml</button>
+                <button type="button" class="chip-btn" data-coffee="15">15ml (Min)</button>
+                <button type="button" class="chip-btn" data-coffee="25" data-dial-target="0">25ml (Ristretto)</button>
+                <button type="button" class="chip-btn" data-coffee="40" data-dial-target="1">40ml (Espresso)</button>
+                <button type="button" class="chip-btn" data-coffee="110" data-dial-target="2">110ml (Lungo)</button>
+                <button type="button" class="chip-btn" data-coffee="130">130ml (Max)</button>
+              </div>
+              <div class="preset-temp-row">
+                <span class="form-label" style="display:block; margin-bottom:6px;">Brew Temperature</span>
+                <div class="temp-toggle-group compact">
+                  <button type="button" class="temp-btn-coffee temp-btn-custom" data-temp="1">Warm ~80°C</button>
+                  <button type="button" class="temp-btn-coffee temp-btn-custom" data-temp="0">Hot ~85°C</button>
+                  <button type="button" class="temp-btn-coffee temp-btn-custom active" data-temp="2">Max ~90°C</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="customStageSwapRow" class="stage-swap-row">
+            <button type="button" id="btnSwapCustomStages" class="btn-xs btn-swap-stages">⇅ Swap Stage Order (1st ↔ 2nd)</button>
+          </div>
+
+          <!-- Stage Card: Water -->
+          <div id="customStageWater" class="preset-stage-item" data-stage="water">
+            <div class="preset-stage-body">
+              <div class="slider-header" style="margin-bottom:0;">
+                <label class="form-label"><span id="badgeCustomWaterOrder" class="stage-order-badge">2nd</span> 💧 Hot Water Bypass (<code>0</code> or <code>25–300 ml</code>)</label>
+                <div class="stepper-wrap">
+                  <button type="button" class="btn-step" data-target="water" data-delta="-5">−</button>
+                  <span id="valWaterMl" class="slider-badge">160 ml</span>
+                  <button type="button" class="btn-step" data-target="water" data-delta="5">+</button>
+                </div>
+              </div>
+              <input type="range" id="sliderWaterMl" min="0" max="300" step="1" value="160" class="styled-slider">
+              <div class="quick-chips-row">
+                <button type="button" class="chip-btn" data-water="0">0ml</button>
+                <button type="button" class="chip-btn" data-water="25">25ml (Min)</button>
+                <button type="button" class="chip-btn" data-water="80">80ml</button>
+                <button type="button" class="chip-btn" data-water="125">125ml</button>
+                <button type="button" class="chip-btn" data-water="160">160ml (XL)</button>
+                <button type="button" class="chip-btn" data-water="200">200ml</button>
+                <button type="button" class="chip-btn" data-water="300">300ml (Max)</button>
+              </div>
+              <div class="preset-temp-row">
+                <span class="form-label" style="display:block; margin-bottom:6px;">Brew Temperature</span>
+                <div class="temp-toggle-group compact">
+                  <button type="button" class="temp-btn-water temp-btn-custom active" data-temp="1">Warm ~80°C</button>
+                  <button type="button" class="temp-btn-water temp-btn-custom" data-temp="0">Hot ~85°C</button>
+                  <button type="button" class="temp-btn-water temp-btn-custom" data-temp="2">Max ~90°C</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recipe Summary Card -->
+        <div class="recipe-summary">
+          <div class="summary-col">
+            <span class="summary-label">Total Cup Volume</span>
+            <span id="valTotalMl" class="summary-value">200 ml</span>
+          </div>
+          <div class="summary-col">
+            <span class="summary-label">Profile & Ratio</span>
+            <span id="valRatio" class="summary-value">1 : 4.0</span>
+          </div>
+        </div>
+
+        <!-- Recipe Name & Action Buttons -->
+        <div class="form-group" style="margin-top:12px;">
+          <label class="form-label" for="inputCustomRecipeName">Recipe Name</label>
+          <input type="text" id="inputCustomRecipeName" class="styled-input" placeholder="e.g. Espresso Long Americano" maxlength="45">
+        </div>
+
+        <div class="btn-stack">
+          <button id="btnBrewCustom" class="btn btn-primary btn-large">
+            <span>☕</span> <span id="btnBrewCustomLabel">Start Custom Extraction</span>
+          </button>
+          <div class="btn-row">
+            <button id="btnSaveCustom" class="btn btn-outline" style="flex:1;">
+              <span>💾</span> Save to Library
+            </button>
+            <button id="btnUpdateCustom" class="btn btn-outline hidden" style="flex:1;">
+              <span>🔄</span> Update Existing
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 3: BLOOM & CLEANING CAPSULE LAB -->
+    <main id="tab-bloom" class="tab-pane">
+      <div class="card">
+        <h2 class="card-title">🧼 Cleaning Capsule & 🌸 Pre-Infusion Bloom</h2>
+        <p class="card-desc">
+          Run a two-phase extraction with a timed soak/bloom pause on the <strong>same capsule</strong> (`Phase 1` → `Wait Timer` → `Phase 2`).
+        </p>
+
+        <!-- Quick Mode Presets -->
+        <div class="form-group">
+          <label class="form-label">Select Modifiable Template</label>
+          <div class="quick-chips-row" style="margin-top:6px;">
+            <button type="button" id="btnPresetCleaning" class="chip-btn active-chip">🧼 Cleaning Capsule (40ml → 60s → 130ml)</button>
+            <button type="button" id="btnPresetBloomEsp" class="chip-btn">🌸 Espresso Bloom (15ml → 10s → 30ml)</button>
+            <button type="button" id="btnPresetBloomLungo" class="chip-btn">🌸 Lungo Bloom (15ml → 12s → 95ml)</button>
+          </div>
+        </div>
+
+        <!-- Phase 1 Volume -->
+        <div class="form-group">
+          <div class="slider-header">
+            <label class="form-label">Phase 1: Initial Wetting / Dissolve (`15–130 ml`)</label>
+            <span id="valBloomPhase1Ml" class="slider-badge">40 ml</span>
+          </div>
+          <input type="range" id="sliderBloomPhase1Ml" min="15" max="130" step="1" value="40" class="styled-slider">
+        </div>
+
+        <!-- Soak / Bloom Wait Duration -->
+        <div class="form-group">
+          <div class="slider-header">
+            <label class="form-label">⏱️ Soak / Bloom Pause Timer (`5–240 sec`)</label>
+            <span id="valBloomWaitSec" class="slider-badge">60 sec</span>
+          </div>
+          <input type="range" id="sliderBloomWaitSec" min="5" max="240" step="5" value="60" class="styled-slider">
+          <div class="quick-chips-row">
+            <button type="button" class="chip-btn" data-bloomwait="10">10s (Bloom)</button>
+            <button type="button" class="chip-btn" data-bloomwait="15">15s</button>
+            <button type="button" class="chip-btn" data-bloomwait="30">30s</button>
+            <button type="button" class="chip-btn" data-bloomwait="60">60s (1 min Clean)</button>
+            <button type="button" class="chip-btn" data-bloomwait="120">120s (2 min)</button>
+          </div>
+          <small class="field-hint">
+            Verified from <code>BrewOperations.LONG_BREW_TIMEOUT</code>: when paused by <code>Water Tank Empty</code>, the machine holds the capsule clamped for up to <strong>300 seconds (5 minutes)</strong> before aborting!
+          </small>
+        </div>
+
+        <!-- Phase 2 Volume -->
+        <div class="form-group">
+          <div class="slider-header">
+            <label class="form-label">Phase 2: Main Extraction / Max Flush (`15–130 ml`)</label>
+            <span id="valBloomPhase2Ml" class="slider-badge">130 ml</span>
+          </div>
+          <input type="range" id="sliderBloomPhase2Ml" min="15" max="130" step="1" value="130" class="styled-slider">
+        </div>
+
+        <!-- Temperature -->
+        <div class="form-group">
+          <label class="form-label">Temperature</label>
+          <div class="temp-toggle-group compact" style="margin-top:6px;">
+            <button class="temp-btn-bloom temp-btn-custom" data-temp="1">Warm ~80°C</button>
+            <button class="temp-btn-bloom temp-btn-custom" data-temp="0">Hot ~85°C</button>
+            <button class="temp-btn-bloom temp-btn-custom active" data-temp="2">Max ~90°C</button>
+          </div>
+        </div>
+
+        <!-- Method Explanation & Action Buttons -->
+        <div class="guide-box" style="margin-bottom:12px;">
+          <h4>Two Ways to Keep the Same Capsule on EN 350.G:</h4>
+          <ol>
+            <li><strong>In-Chamber Water-Pause Mode (Recommended — Never Drops Capsule):</strong> Starts a <code>130 ml</code> brew. When Phase 1 (or your small water fill) finishes, lift the water tank slightly (~1 cm) or let it run out. The pump stops while the chamber stays clamped! The app automatically runs your <code>60s</code> / <code>10s</code> soak timer and gives you a <strong>1-Tap BLE Resume</strong> button.</li>
+            <li><strong>2-Stage Automated Macro:</strong> Sends Phase 1 (<code>40 ml</code> / <code>15 ml</code>), counts down <code>60s</code> / <code>10s</code> (letting you re-drop the cleaning capsule & flick the slider), then automatically fires Phase 2 (<code>130 ml</code>).</li>
+          </ol>
+        </div>
+
+        <div class="form-group" style="margin-top:10px;">
+          <label class="form-label" for="inputBloomRecipeName">Cycle Name</label>
+          <input type="text" id="inputBloomRecipeName" class="styled-input" placeholder="e.g. Cleaning Capsule (40ml → 60s → 130ml)" maxlength="45">
+        </div>
+
+        <div class="btn-stack">
+          <button id="btnStartWaterPauseCycle" class="btn btn-primary btn-large">
+            <span>💧⏸️</span> Start In-Chamber Water-Pause Soak
+          </button>
+          <button id="btnStartTwoStageMacro" class="btn btn-outline">
+            <span>🔄</span> Run 2-Stage BLE Macro (Phase 1 → Wait → Phase 2)
+          </button>
+          <button id="btnSaveBloomRecipe" class="btn btn-outline">
+            <span>💾</span> Save Cycle to Library
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 4: SAVED LIBRARY & FAVORITES -->
+    <main id="tab-saved" class="tab-pane">
+      <div class="library-header">
+        <div>
+          <h2 class="card-title" style="margin-bottom:2px;">⭐ My Favorites & Library</h2>
+          <p class="card-desc" style="margin:0;">Hold and drag to reorder, rename, override temperature, or brew your saved recipes.</p>
+        </div>
+        <span id="libraryCount" class="badge-count">0 items</span>
+      </div>
+
+      <div class="quick-chips-row" style="margin-top:10px; margin-bottom:12px;">
+        <button type="button" id="btnLibAddCustom" class="chip-btn active-chip">➕ Craft New Recipe</button>
+        <button type="button" id="btnRestoreCurated" class="chip-btn">🔄 Restore Nespresso App Favorites</button>
+      </div>
+
+      <div id="libraryList" class="library-list">
+        <!-- Rendered dynamically -->
+      </div>
+    </main>
+
+    <!-- TAB 5: MACHINE & DIAL CONFIG -->
+    <main id="tab-machine" class="tab-pane">
+      <!-- Machine Diagnostics, System Rinse & Capsule Stock (Top of Machine Tab) -->
+      <div class="card">
+        <h2 class="card-title">🔍 Machine Diagnostics & Maintenance</h2>
+        <div class="diag-grid">
+          <div class="diag-item">
+            <span class="chip-label">Serial (`06aa3a31`)</span>
+            <span id="valSerial" class="chip-val">--</span>
+          </div>
+          <div class="diag-item">
+            <span class="chip-label">Firmware (`06aa3a21`)</span>
+            <span id="valFirmware" class="chip-val">--</span>
+          </div>
+          <div class="diag-item">
+            <span class="chip-label">Capsule Stock (`3a15`)</span>
+            <span id="valStockCounter" class="chip-val">--</span>
+          </div>
+          <div class="diag-item">
+            <span class="chip-label">Descale Alert</span>
+            <span id="valDescaleStatus" class="chip-val">--</span>
+          </div>
+          <div class="diag-item">
+            <span class="chip-label">Low-Stock (`3a25`)</span>
+            <span id="valStockThreshold" class="chip-val">--</span>
+          </div>
+          <div class="diag-item">
+            <span class="chip-label">Fault Log (`1930`)</span>
+            <span id="valFaultRecord" class="chip-val">--</span>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:14px; margin-bottom:0; padding:12px; background:var(--bg-chip); border:1px solid var(--border-subtle); border-radius:var(--radius-md);">
+          <div class="slider-header" style="margin-bottom:6px;">
+            <label class="form-label" style="margin-bottom:0;">💧 First-Use / Post-Weekend System Rinse (`3x Lungo + 2x Hot Water`)</label>
+            <span id="badgeRinseStatus" class="mini-pill">Idle (5 Shots)</span>
+          </div>
+          <small class="field-hint" style="display:block; margin-bottom:8px;">
+            <strong>Manual pp. 7, 10 Checklist:</strong> 1) Fill tank with fresh potable water &bull; 2) Ensure slider is <strong>closed with NO capsule</strong> inside &bull; 3) Place a <strong>&ge; 650 ml container</strong> under the outlet &bull; 4) Empty drip tray when complete.
+          </small>
+          <div class="btn-row">
+            <button id="btnStartSystemRinse" class="btn btn-primary" style="flex:1.5; padding:10px;">💧 Start 5-Shot System Rinse</button>
+            <button id="btnStopSystemRinse" class="btn btn-danger" style="flex:0.8; padding:10px;" disabled>🛑 Stop</button>
+          </div>
+          <small id="rinseStatusText" class="field-hint" style="display:block; margin-top:6px;">
+            Ready to run automated 5-shot purge: Shots 1–3 Lungo (coffee outlet) &rarr; Shots 4–5 Hot Water (dedicated water spout).
+          </small>
+        </div>
+
+        <div id="stockPanel" class="stock-panel">
+          <div class="slider-header" style="margin-bottom:8px;">
+            <label class="form-label" for="inputStockCount" style="margin-bottom:0;">☕ Capsule Stock &amp; Alerts</label>
+            <span id="badgeStockStatus" class="stock-badge">Not synced</span>
+          </div>
+
+          <div class="stock-gauge-track" aria-hidden="true">
+            <div id="stockGaugeFill" class="stock-gauge-fill" style="width:0%;"></div>
+          </div>
+
+          <div class="stock-control-block">
+            <div class="slider-header" style="margin-bottom:4px;">
+              <span class="chip-label">Remaining Capsules</span>
+              <div class="quick-chips-row" style="gap:4px;">
+                <button type="button" class="chip-btn stock-step-chip" data-stock-delta="-10">−10</button>
+                <button type="button" class="chip-btn stock-step-chip" data-stock-delta="10">+10</button>
+                <button type="button" class="chip-btn stock-step-chip" data-stock-delta="50">+50</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <input type="number" id="inputStockCount" class="styled-input" min="0" max="1000" step="1" value="" placeholder="Off" style="flex:1;">
+              <button id="btnReadStock" class="btn btn-outline" style="padding:10px 12px;">Read</button>
+              <button id="btnWriteStock" class="btn btn-primary" style="flex:1; padding:10px;">Save</button>
+              <button id="btnDisableStock" class="btn btn-outline" style="padding:10px 12px;">Turn Off</button>
+            </div>
+          </div>
+
+          <div class="stock-control-block" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-subtle);">
+            <div class="slider-header" style="margin-bottom:4px;">
+              <label class="chip-label" for="inputStockThreshold">Low-Stock Alert Threshold</label>
+              <span id="badgeThresholdStatus" class="mini-pill">--</span>
+            </div>
+            <div class="btn-row">
+              <input type="number" id="inputStockThreshold" class="styled-input" min="0" max="1000" step="1" value="10" style="flex:1;">
+              <button id="btnReadStockThreshold" class="btn btn-outline" style="padding:10px 12px;">Read</button>
+              <button id="btnWriteStockThreshold" class="btn btn-primary" style="flex:1.1; padding:10px;">Save Alert</button>
+            </div>
+          </div>
+
+          <small class="field-hint" style="margin-top:8px;">
+            Machine counts down each capsule brew automatically and lights the front <strong>Nespresso</strong> indicator at threshold or <code>0</code>.
+          </small>
+        </div>
+
+        <div class="form-group" style="margin-top:14px; margin-bottom:0;">
+          <label class="form-label" for="selectErrorSlot">Hardware Fault History (`06aa1930`: `3a13` + `3a23`)</label>
+          <div class="btn-row" style="margin-top:6px;">
+            <select id="selectErrorSlot" class="styled-input" style="flex:1.3;">
+              <option value="0">Slot 0 (Latest)</option>
+              <option value="1">Slot 1</option>
+              <option value="2">Slot 2</option>
+              <option value="3">Slot 3</option>
+              <option value="4">Slot 4</option>
+              <option value="5">Slot 5</option>
+              <option value="6">Slot 6</option>
+              <option value="7">Slot 7</option>
+              <option value="8">Slot 8</option>
+              <option value="9">Slot 9</option>
+            </select>
+            <button id="btnReadErrorSlot" class="btn btn-outline" style="flex:1; padding:10px;">Read Fault Slot</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Physical Rotary Dial Cup Size Programmer (Service 06aa1940: 06aa3a14 + 06aa3a24) -->
+      <div class="card">
+        <h2 class="card-title">🎛️ Physical Rotary Dial Cup Sizes</h2>
+        <p class="card-desc">Read or overwrite the hardware default volumes stored inside the machine for physical knob presses (`06aa3a14` + `06aa3a24`).</p>
+
+        <div class="form-group">
+          <label class="form-label">Select Rotary Dial Target</label>
+          <select id="selectCupTarget" class="styled-input" style="margin-top:6px;">
+            <option value="0" data-min="15" data-max="30" data-def="25">Ristretto (0x0000 • Default 25ml • Range 15–30ml)</option>
+            <option value="1" data-min="30" data-max="70" data-def="40" selected>Espresso (0x0001 • Default 40ml • Range 30–70ml)</option>
+            <option value="2" data-min="70" data-max="130" data-def="110">Lungo (0x0002 • Default 110ml • Range 70–130ml)</option>
+            <option value="3" data-min="15" data-max="110" data-def="25">Americano Coffee Part (0x0003 • Default 25ml • Range 15–110ml)</option>
+            <option value="4" data-min="25" data-max="300" data-def="125">Americano Water Part (0x0004 • Default 125ml • Range 25–300ml)</option>
+            <option value="5" data-min="50" data-max="300" data-def="200">Hot Water (0x0005 • Default 200ml • Range 50–300ml)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <div class="slider-header">
+            <label class="form-label">Programmed Dial Volume</label>
+            <span id="valCupTargetMl" class="slider-badge">40 ml</span>
+          </div>
+          <input type="range" id="inputCupVolume" min="15" max="300" step="1" value="40" class="styled-slider">
+          <small id="hintCupRange" class="field-hint">Hardware allowed range for Espresso: 30 ml – 70 ml (Factory default: 40 ml)</small>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnReadCupSize" class="btn btn-outline" style="flex:1;">📖 Read from Machine</button>
+          <button id="btnWriteCupSize" class="btn btn-primary" style="flex:1; padding:12px;">💾 Save to Dial</button>
+        </div>
+
+        <!-- Quick Dial Calibration Profiles -->
+        <div class="form-group" style="margin-top:14px; margin-bottom:0;">
+          <label class="form-label">Quick Cup Size Calibration Profiles</label>
+          <div class="quick-chips-row" style="margin-top:6px;">
+            <button type="button" id="btnProfileFactoryDefaults" class="chip-btn">🏭 Factory Default: 40 ml</button>
+            <button type="button" id="btnProfileAppCalibration" class="chip-btn active-chip">📱 App Calibration: 40 ml</button>
+          </div>
+          <small class="field-hint">Known values for the selected dial slot — tap to load, or Read/Save to match.</small>
+        </div>
+      </div>
+
+      <!-- Auto-Off Standby Delay & Water Hardness (06aa3a44) -->
+      <div class="card">
+        <div class="slider-header">
+          <h2 class="card-title" style="margin-bottom:0;">⚡ Auto-Off Timer & Water Hardness</h2>
+          <button id="btnReadUserSettings" class="btn-xs">📖 Read (3a44)</button>
+        </div>
+        <p class="card-desc" style="margin-top:4px;">Configure power-save standby delay and water hardness descaling threshold (`06aa3a44`).</p>
+
+        <div class="form-group">
+          <label class="form-label">Auto-Off Standby Delay (`StandByDelayOption`)</label>
+          <div class="btn-row" style="margin-top:6px;">
+            <select id="selectStandbyDelay" class="styled-input" style="flex:1.4;">
+              <option value="540">9 Minutes (0x021C • Default)</option>
+              <option value="1800">30 Minutes (0x0708)</option>
+              <option value="7200">2 Hours (0x1C20)</option>
+              <option value="28800">8 Hours (0x7080)</option>
+            </select>
+            <button id="btnWriteStandby" class="btn btn-primary" style="flex:1; padding:10px;">Set Timer</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Water Hardness Level (`0` Softest – `4` Hardest)</label>
+          <div class="btn-row" style="margin-top:6px;">
+            <select id="selectWaterHardness" class="styled-input" style="flex:1.4;">
+              <option value="0">Level 0 (Very Soft) — &lt; 5 &deg;fH / &lt; 3 &deg;dH (&lt; 50 mg/l &bull; 4000 cups)</option>
+              <option value="1">Level 1 (Soft) — &gt; 7 &deg;fH / &gt; 4 &deg;dH (&gt; 70 mg/l &bull; 3000 cups)</option>
+              <option value="2">Level 2 (Medium) — &gt; 13 &deg;fH / &gt; 7 &deg;dH (&gt; 130 mg/l &bull; 2000 cups)</option>
+              <option value="3" selected>Level 3 (Hard — Default) — &gt; 25 &deg;fH / &gt; 14 &deg;dH (&gt; 250 mg/l &bull; 1500 cups)</option>
+              <option value="4">Level 4 (Very Hard) — &gt; 38 &deg;fH / &gt; 21 &deg;dH (&gt; 380 mg/l &bull; 1000 cups)</option>
+            </select>
+            <button id="btnWriteHardness" class="btn btn-primary" style="flex:1; padding:10px;">Set Hardness</button>
+          </div>
+          <small class="field-hint">Factory default is Hard (Level 3). Heavy Americano / Hot Water usage triggers descaling earlier (Manual pp. 15, 18).</small>
+        </div>
+      </div>
+
+      <!-- Interactive Descaling Guide & Manual LED Decoder (EN 350.G Manual pp. 13, 18-21) -->
+      <div id="cardDescalingGuide" class="card">
+        <div class="slider-header">
+          <h2 class="card-title" style="margin-bottom:0;">🧼 Interactive Descaling Guide</h2>
+          <span id="badgeDescalePhase" class="mini-pill">Step 1 / 8 (~20 min)</span>
+        </div>
+        <p class="card-desc" style="margin-top:4px; margin-bottom:10px;">
+          Hardware firmware requires the physical 6s dial handshake to arm the acid pump (BLE cannot trigger Descaling remotely for safety). Notpresso prepares the machine via BLE and auto-tracks every phase live from <code>06aa3a12</code>.
+        </p>
+
+        <!-- BLE Pre-Descale Prep -->
+        <div class="split-temp-box" style="margin-top:0; margin-bottom:12px;">
+          <button type="button" id="btnBlePrepDescale" class="btn btn-primary" style="width:100%; padding:10px; font-size:13px;">
+            ⚡ Prepare Machine via BLE (Clear Timers & Check Sensors)
+          </button>
+          <small id="descalePrepStatus" class="field-hint" style="margin-top:6px;">
+            Checks slider state, capsule bin, water hardness interval, and clears pending scheduled brews.
+          </small>
+        </div>
+
+        <!-- Visual Hardware Stage & Step Simulator ("What to Do" + "What to Expect") -->
+        <div id="descaleVisualStage" class="vis-stage">
+          <div class="vis-deck-bar">
+            <span id="visSlider" class="vis-deck-pill">Slider: CLOSED 🔒</span>
+            <span id="visBrewBtn" class="vis-deck-pill vis-led-off">Brew LED: OFF</span>
+            <span id="visMaintLed" class="vis-deck-pill vis-led-off">Maint LED: OFF</span>
+          </div>
+
+          <div class="vis-front-row">
+            <div class="vis-dial-box">
+              <div class="vis-box-label">Beverage Dial</div>
+              <div id="visBevDial" class="vis-dial-val">☕ Any</div>
+            </div>
+            <div class="vis-dial-box">
+              <div class="vis-box-label">Temp Dial</div>
+              <div id="visTempDial" class="vis-dial-val">🌡️ Normal</div>
+            </div>
+            <div class="vis-dial-box">
+              <div class="vis-box-label">Outlet / Tray</div>
+              <div id="visOutlet" class="vis-dial-val">Tray Empty</div>
+            </div>
+            <div class="vis-tank-box">
+              <div class="vis-tank-gauge">
+                <div id="visTank" class="vis-tank-fill" style="height: 0%;"></div>
+              </div>
+              <div id="visTankLabel" class="vis-tank-label">Empty 0%</div>
+            </div>
+          </div>
+
+          <div id="descaleExpectBox" class="vis-expect-box">
+            <div class="vis-expect-header">
+              <strong id="visStepTitle">Step 1 of 8 — Empty Tray & Capsule Bin</strong>
+              <span id="visBleStateTag" class="mini-pill">06aa3a12: READY / STANDBY</span>
+            </div>
+            <div class="vis-expect-row">
+              <span class="vis-row-tag vis-tag-do">👉 What to Do</span>
+              <p id="visWhatToDo">Remove and empty the drip tray and used capsule container, reinsert them, and push the capsule slider fully closed.</p>
+            </div>
+            <div class="vis-expect-row">
+              <span class="vis-row-tag vis-tag-expect">👀 What to Expect</span>
+              <p id="visWhatToExpect">Machine can be ON or OFF; if ON with descalingNeeded, Brew LED is ON and Maintenance LED blinks slowly (Bit 5 = 1, Bit 46 = 1).</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Visual Dial Handshake Summary -->
+        <label class="form-label" style="font-size:12px;">Quick Dial Handshake (Step 4):</label>
+        <div class="dial-handshake-grid">
+          <div class="dial-pill"><span>1. OFF</span>Turn Temp → 0</div>
+          <div class="dial-pill"><span>2. Hold 6s</span>Brew Btn (Dials Flash)</div>
+          <div class="dial-pill"><span>3. Ristretto</span>Dial + Press Brew</div>
+          <div class="dial-pill"><span>4. Confirm</span>Temp High (I) + Brew</div>
+        </div>
+
+        <!-- 8-Step Interactive Checklist -->
+        <div id="descaleStepsList" class="descale-step-list">
+          <div class="descale-step active-step" data-step="1">
+            <div class="descale-step-num">1</div>
+            <div class="descale-step-body">
+              <strong>Empty Tray & Capsule Bin</strong>
+              <span>Remove and empty the drip tray and used capsule container. Ensure the capsule slider is closed.</span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="2">
+            <div class="descale-step-num">2</div>
+            <div class="descale-step-body">
+              <strong>Mix Descaling Solution</strong>
+              <span>Fill water tank with <strong>2 units of Nespresso descaling liquid</strong> and potable water up to the <strong>MAX</strong> level.</span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="3">
+            <div class="descale-step-num">3</div>
+            <div class="descale-step-body">
+              <strong>Place 1.2 L Container & Turn Machine OFF</strong>
+              <span>Place a <strong>&ge; 1.2 L (41 oz)</strong> container under the outlet. Turn Temp dial anti-clockwise to <strong>0</strong> (light blinks 5s before OFF).</span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="4">
+            <div class="descale-step-num">4</div>
+            <div class="descale-step-body">
+              <strong>Enter Descaling Mode (<code>DESCALING_READY</code>)</strong>
+              <span>Hold <strong>Brew 6s</strong> (both dials flash) &rarr; select <strong>Ristretto</strong> + press <strong>Brew</strong> &rarr; set Temp dial to <strong>High (I)</strong> + press <strong>Brew</strong> (Low <code>O</code> cancels). Ristretto blinks to confirm. <em>Once validated, cycle cannot be exited until complete.</em></span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="5">
+            <div class="descale-step-num">5</div>
+            <div class="descale-step-body">
+              <strong>Run Descaling Pass (<code>DESCALING</code>)</strong>
+              <span>Press <strong>Brew</strong> to start (Maintenance LED steady ON). Solution flows through coffee &amp; hot water outlets. If paused &amp; Maintenance LED blinks, empty drip tray, replace, and press <strong>Brew</strong> until tank empties. <em>(Press Brew anytime to pause).</em></span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="6">
+            <div class="descale-step-num">6</div>
+            <div class="descale-step-body">
+              <strong>Thoroughly Rinse Parts</strong>
+              <span>Remove and rinse the water tank, drip tray, and cup support with fresh water to remove all acid residue.</span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="7">
+            <div class="descale-step-num">7</div>
+            <div class="descale-step-body">
+              <strong>Refill Tank with 1.2 L Fresh Water</strong>
+              <span>Fill water tank with <strong>1.2 L (41 oz)</strong> fresh potable water and place the empty container back under the outlet.</span>
+            </div>
+          </div>
+          <div class="descale-step" data-step="8">
+            <div class="descale-step-num">8</div>
+            <div class="descale-step-body">
+              <strong>Run Rinse Pass &amp; Auto-Off</strong>
+              <span>Press <strong>Brew</strong> to rinse until tank empties. Machine switches <strong>OFF automatically</strong> when done. <em>(If Maintenance LED still blinks afterward, &lt; 1.2 L was added — repeat Steps 7–8.)</em></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:10px;">
+          <button type="button" id="btnDescalePrevStep" class="btn btn-outline" style="flex:1; padding:9px;">◀ Prev</button>
+          <button type="button" id="btnDescaleNextStep" class="btn btn-primary" style="flex:1; padding:9px;">Next Step ▶</button>
+          <button type="button" id="btnDescaleResetSteps" class="btn btn-outline" style="flex:0.6; padding:9px;">↺ Reset</button>
+        </div>
+
+        <button type="button" id="btnOpenManualDescale" class="btn btn-outline" style="margin-top:8px;">📖 View Official Manual (Pages 19–20: Descaling)</button>
+
+        <!-- Collapsible Official LED & Water Hardness Reference -->
+        <details class="manual-details" style="margin-top:12px;">
+          <summary>📖 Official LED Blinking &amp; Settings Reference (Manual pp. 13, 18, 21)</summary>
+          <table class="manual-table">
+            <thead>
+              <tr><th>Machine LEDs</th><th>Plain-Text Meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Steady Lights</td><td>Ready to brew (<code>READY</code>)</td></tr>
+              <tr><td>All Lights Blink (~25–30s)</td><td>Heating up (<code>HEAT_UP</code>)</td></tr>
+              <tr><td>Brew ON + Maint LED Slow Blink</td><td><strong>Descaling required</strong> (<code>descalingNeeded</code>)</td></tr>
+              <tr><td>Brew OFF + Maint LED Steady ON</td><td>Water tank empty and/or capsule bin full</td></tr>
+              <tr><td>Ristretto Blink + Maint LED Blink</td><td>Descaling Ready / Paused — user action needed</td></tr>
+              <tr><td>Ristretto Blink + Maint LED Steady</td><td>Descaling / Rinsing active (Brew to pause)</td></tr>
+              <tr><td>Maint ON + Brew OFF + Temp Fast Blink</td><td>Overheating or &lt; 0&deg;C — wait a few minutes</td></tr>
+              <tr><td>Nespresso Front Light ON</td><td>Capsule stock empty (<code>capsuleStockLow</code>)</td></tr>
+            </tbody>
+          </table>
+          <table class="manual-table" style="margin-top:8px;">
+            <thead>
+              <tr><th>Settings Dial (Hold Brew 6s)</th><th>Function / Interval</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Ristretto / Espresso / Lungo</td><td>Descaling / Empty System / Factory Reset</td></tr>
+              <tr><td>Americano / Hot Water / All Lights</td><td>Water Hardness / Auto-Off / Bluetooth</td></tr>
+              <tr><td>Hardness Levels 0–4 (40 ml cups)</td><td>4000 / 3000 / 2000 / 1500 / 1000 cups</td></tr>
+            </tbody>
+          </table>
+        </details>
+      </div>
+
+      <!-- Emptying the System / Frost Protection (EN 350.G Manual p. 16) -->
+      <div id="cardEmptyingSystem" class="card">
+        <h2 class="card-title" style="margin-bottom:4px;">💧 Emptying the System / Frost Protection</h2>
+        <p class="card-desc" style="margin-top:4px; margin-bottom:10px;">
+          Empties the internal water circuit, e.g. before frost or long storage.
+        </p>
+        <div class="alert alert-warning" style="margin-bottom:10px;">
+          <strong>Steam may come out of outlet.</strong><br>
+          <strong>The machine remains blocked for 10 minutes after emptying!</strong>
+        </div>
+        <ol class="guide-box" style="padding-left:30px; font-size:13px; line-height:1.5;">
+          <li>Remove the water tank.</li>
+          <li>Place a container under the coffee outlet.</li>
+          <li>Empty and replace the drip tray.</li>
+          <li>Turn the machine OFF with the capsule slider closed.</li>
+          <li>Hold the <strong>Brew</strong> button for 6 seconds.</li>
+          <li>Select <strong>Espresso</strong> and press <strong>Brew</strong>.</li>
+          <li>Turn the <strong>Temperature</strong> dial to maximum and press <strong>Brew</strong>.</li>
+          <li>The machine turns OFF automatically.</li>
+        </ol>
+        <small class="field-hint">
+          Manual p. 16, step 3 says "To factory reset, turn temperature dial up to maximum" under Emptying the System. That is a typo in the manual: this procedure empties the system, it does not factory reset.
+        </small>
+      </div>
+    </main>
+
+    <!-- Active Brewing / Multi-Stage / Soak Modal Overlay -->
+    <div id="brewModal" class="modal-backdrop hidden">
+      <div class="modal-card brew-active-card">
+        <div class="cup-animation-wrap">
+          <div class="steam-wrap">
+            <span class="steam steam-1"></span>
+            <span class="steam steam-2"></span>
+            <span class="steam steam-3"></span>
+          </div>
+          <div id="brewCupGraphic" class="cup-graphic">☕</div>
+        </div>
+        <h3 id="brewModalTitle">Brewing Espresso</h3>
+        <p id="brewModalSub">Machine is running. Please keep cup under outlet...</p>
+        
+        <div class="brew-progress-bar">
+          <div id="brewProgressBar" class="progress-fill"></div>
+        </div>
+
+        <!-- Multi-Stage / Soak Timer Controls (shown during Water-Pause Soak or 2-Stage Macro) -->
+        <div id="soakControlBox" class="soak-control-box hidden">
+          <div id="soakTimerDisplay" class="soak-timer-display">01:00</div>
+          <div id="soakTimeoutHint" class="field-hint">Machine chamber clamp timeout: 300s (5:00) max</div>
+          <div class="btn-row" style="margin-top:8px; width:100%;">
+            <button id="btnTriggerSoakTimer" class="btn btn-outline" style="flex:1; padding:10px;">⏸️ Tank Lifted / Start Soak Timer</button>
+            <button id="btnResumeAfterSoak" class="btn btn-primary" style="flex:1; padding:10px;">▶️ Resume Extraction Now</button>
+          </div>
+        </div>
+
+        <!-- 10-Second Post-Brew Auto-Eject & Top-Up Window (Manual p. 11) -->
+        <div id="postBrewBox" class="soak-control-box hidden">
+          <div class="slider-header" style="margin-bottom:4px;">
+            <span class="form-label" style="margin-bottom:0;">⏱️ Pre-Eject Top-Up Window</span>
+            <span id="postBrewTimerBadge" class="mini-pill">10s</span>
+          </div>
+          <div class="field-hint" style="margin-bottom:8px;">
+            Capsule auto-ejects after 10s. Temperature is locked to the completed brew (Manual p. 11). Tap below or press the physical Brew button to top up:
+          </div>
+          <div class="btn-row" style="width:100%; margin-bottom:8px;">
+            <button id="btnTopUpCoffee" type="button" class="btn btn-primary" style="flex:1; padding:10px;">☕ +15 ml Coffee</button>
+            <button id="btnTopUpWater" type="button" class="btn btn-outline" style="flex:1; padding:10px;">💧 +25 ml Water</button>
+          </div>
+          <button id="btnDismissPostBrew" type="button" class="btn btn-outline" style="width:100%; padding:10px;">✓ Done / Close</button>
+        </div>
+
+        <button id="btnStopBrew" class="btn btn-danger btn-large">
+          <span>🛑</span> Emergency Stop (`03 06 01 02`)
+        </button>
+      </div>
+    </div>
+
+    <!-- Settings & Auth Key Modal -->
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Settings & Pairing Key</h3>
+          <button id="btnCloseSettings" class="close-btn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="inputAuthKey">16-Char BLE Auth Key OR 32-Char `pairing_key`</label>
+            <input type="text" id="inputAuthKey" class="styled-input" placeholder="e.g. 82C15F832A864437" maxlength="36">
+            <small class="field-hint">
+              Paste your 16-char BLE Auth Key (starts with <code>8</code>) <strong>or</strong> your 32-char <code>pairing_key</code> hash (auto-converted via 4-bit nibble shift).
+            </small>
+          </div>
+
+          <div class="btn-stack">
+            <button id="btnSaveAuthKey" class="btn btn-primary" style="width: 100%; padding:12px;">💾 Save Key</button>
+            <button id="btnPairNewDevice" class="btn btn-outline" style="width: 100%;">✨ Generate & Pair New Key (Onboarding `06aa3a61`)</button>
+          </div>
+
+          <hr class="divider">
+
+          <div class="guide-box">
+            <h4>How to Recover Your Enrolled Key Without Resetting:</h4>
+            <ol>
+              <li>Run <code>adb backup -f nespresso.ab -noapk com.nespresso.activities</code> on the phone already paired with your machine.</li>
+              <li>Run <code>python scripts/extract_auth_key.py nespresso.ab --save-env</code> to extract the stored pairing key.</li>
+              <li>Paste the resulting 16-char key above and tap <strong>Connect</strong>!</li>
+            </ol>
+          </div>
+          <button id="btnBleFactoryReset" class="btn btn-danger" style="width: 100%; padding:11px; margin-top:12px;">⚠️ Send BLE Factory Reset (`03 07 00`)</button>
+          <a href="./index.html" class="btn btn-outline" style="display:block; width: 100%; padding:11px; margin-top:12px; text-align:center; box-sizing:border-box;">Switch to Material UI</a>
+          <div class="settings-version-tag">Notpresso Expert • Offline BLE Controller</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rename Recipe Modal -->
+    <div id="renameModal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Rename Recipe</h3>
+          <button id="btnCloseRename" class="close-btn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="inputRenameName">Recipe Name</label>
+            <input type="text" id="inputRenameName" class="styled-input" placeholder="Enter recipe name" maxlength="45">
+          </div>
+          <div class="btn-row" style="margin-top:14px;">
+            <button id="btnCancelRename" class="btn btn-outline" style="flex:1;">Cancel</button>
+            <button id="btnSaveRename" class="btn btn-primary" style="flex:1;">Save Name</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Official Manual In-App Modal (NespressoExpertEN350G.pdf) -->
+    <div id="manualModal" class="modal-backdrop hidden">
+      <div class="modal-card manual-modal-card">
+        <div class="modal-header">
+          <h3>📖 Nespresso Expert C80 / EN 350.G Manual</h3>
+          <button id="btnCloseManual" class="close-btn">&times;</button>
+        </div>
+
+        <div class="manual-toolbar">
+          <div class="temp-toggle-group compact">
+            <button type="button" id="btnManualModeReader" class="temp-btn-custom active">📱 In-App Reader (No Download)</button>
+            <button type="button" id="btnManualModePdf" class="temp-btn-custom">📄 Embedded PDF View</button>
+            <a href="documentation/NespressoExpertEN350G.pdf" target="_blank" rel="noopener" class="chip-btn" style="text-decoration:none; display:inline-flex; align-items:center;">↗ Raw PDF</a>
+          </div>
+          <input type="search" id="inputManualSearch" class="styled-input" placeholder="Search manual (e.g. descale, blink, 6 sec, empty, hardness)..." style="font-family:inherit; letter-spacing:0; font-size:12.5px; margin-top:8px;">
+          <div class="manual-jump-row">
+            <button type="button" class="chip-btn manual-jump-chip active-chip" data-sec="all" data-page="1">All Pages</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="specs" data-page="4">p.4 Specs</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="overview" data-page="8">p.8 Overview</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="brew" data-page="11">p.10–12 Brew &amp; Rinse</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="settings" data-page="13">p.13–16 Settings</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="hardness" data-page="18">p.17–18 Clean &amp; Hardness</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="descaling" data-page="19">p.19–20 Descaling</button>
+            <button type="button" class="chip-btn manual-jump-chip" data-sec="troubleshooting" data-page="21">p.21 Troubleshooting</button>
+          </div>
+        </div>
+
+        <div id="manualReaderPane" class="manual-reader-pane">
+          <div class="manual-sec-card" data-manual-sec="specs">
+            <h4>📄 pp. 2 &amp; 4 — Specifications &amp; Pairing</h4>
+            <ul>
+              <li><strong>Electrical / Pressure:</strong> 220–240 V~, 50–60 Hz, 1150–1260 W • Pump max <strong>19 bar (1.9 MPa)</strong>.</li>
+              <li><strong>Radio BLE:</strong> 2.402–2.480 GHz, max transmit power 4 dBm • Weight ~4.4 kg (9.7 lbs).</li>
+              <li><strong>Dimensions &amp; Tank:</strong> Tank ~<strong>1.1 L (37.5 oz)</strong> • 38.05 × 28.7 × 22.3 cm (15 × 11.3 × 8.8 in).</li>
+              <li><strong>Pairing Complete:</strong> The <em>Nespresso Light</em> blinks <strong>3 times</strong> to confirm pairing.</li>
+            </ul>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="overview">
+            <h4>🎛️ p. 8 — Machine Overview &amp; Controls</h4>
+            <ul>
+              <li><strong>Top / Front LEDs:</strong> <em>Maintenance Light</em> (top right), <em>Brewing Button</em>, <em>Nespresso Light</em> (capsule stock management, top left).</li>
+              <li><strong>Physical Dials:</strong> <em>Temperature dial</em> (0 / Warm, Hot, Extra Hot) and <em>Beverage dial</em> (Ristretto, Espresso, Lungo, Americano, Hot water).</li>
+              <li><strong>Hardware Parts:</strong> Capsule insertion slider, coffee &amp; hot water outlet, adjustable cup support &amp; drip grid, drip tray, capsule container, 1.1 L tank &amp; base.</li>
+            </ul>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="brew">
+            <h4>☕ pp. 9–12 — ON/OFF, First Rinse &amp; Coffee Preparation</h4>
+            <ul>
+              <li><strong>Turn ON / Heat Up:</strong> Press Brew button, turn either dial, or open slider. Lights blink while heating (~<strong>25–30s</strong>); steady lights = ready.</li>
+              <li><strong>Turn OFF:</strong> Turn Temperature dial anti-clockwise all the way to <strong>0</strong> (light blinks <strong>5 seconds</strong> before shutoff).</li>
+              <li><strong>First-Use Rinse:</strong> Place container, close slider, brew <strong>3× Lungo</strong> then <strong>2× Hot Water</strong>; empty drip tray.</li>
+              <li><strong>Factory Cup Defaults:</strong> Ristretto <strong>25 ml</strong> • Espresso <strong>40 ml</strong> • Lungo <strong>110 ml</strong> • Americano <strong>25 ml coffee + 125 ml water</strong> • Hot Water <strong>200 ml</strong>.</li>
+              <li><strong>10s Eject &amp; Top-Up:</strong> Capsule auto-ejects after <strong>10 seconds</strong>. Press Brew within 10s after brew ends to manually top up (or select Water icon for water top-up).</li>
+              <li><strong>Stop Flow Mid-Brew:</strong> Press Brew button or slide capsule slider slightly right (no top-up after manual stop).</li>
+            </ul>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="settings">
+            <h4>⚙️ pp. 13–16 — Settings Mode, Programming &amp; Emptying</h4>
+            <ul>
+              <li><strong>Enter Settings Mode:</strong> Machine OFF + slider closed → press &amp; hold <strong>Brew button for 6 seconds</strong> (both dials flash) → select beverage icon → press Brew:</li>
+              <li><strong>Dial Menu Map:</strong> Ristretto = <em>Descaling</em> • Espresso = <em>Empty System</em> • Lungo = <em>Factory Reset</em> • Americano = <em>Water Hardness</em> • Hot Water = <em>Auto-Off Energy Saving</em> • All Lights = <em>Bluetooth</em>.</li>
+              <li><strong>Exit Settings Mode:</strong> Open slider or wait <strong>30s</strong> (note: Descaling cannot be exited once confirmed).</li>
+              <li><strong>Auto-Off Energy Saving (p. 13):</strong> Temp dial sets <strong>9 min</strong> (default), <strong>30 min</strong>, <strong>2 hours</strong>, or <strong>8 hours</strong>; selected icon blinks twice to confirm.</li>
+              <li><strong>Hold-to-Program Limits (p. 14):</strong> Ristretto 15–30 ml • Espresso 30–70 ml • Lungo 70–130 ml • Americano 15–110 ml coffee + 25–300 ml water • Hot Water 50–300 ml.</li>
+              <li><strong>Factory Reset (p. 15):</strong> Select Lungo + Brew → Temp dial to Max + Brew. Clears pairing, stock counter, and resets hardness to Hard.</li>
+              <li><strong>Emptying System (p. 16):</strong> Remove tank first, enter Settings → Espresso + Brew → Temp dial to Max + Brew (steam exits spout; machine stays <strong>blocked 10 minutes</strong> after emptying).</li>
+            </ul>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="hardness">
+            <h4>💧 pp. 17–18 — Daily Cleaning &amp; Water Hardness</h4>
+            <ul>
+              <li><strong>Cleaning (p. 17):</strong> Empty capsule bin daily. Wash tank/lid with odorless detergent and dry. <strong>Not dishwasher safe; never immerse machine.</strong></li>
+            </ul>
+            <table class="manual-table" style="margin-top:6px;">
+              <thead>
+                <tr><th>App Level</th><th>fH</th><th>dH</th><th>CaCO3</th><th>Descale Every</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Level 0</td><td>&lt; 5</td><td>&lt; 3</td><td>&lt; 50 mg/l</td><td>4000 cups (40 ml)</td></tr>
+                <tr><td>Level 1</td><td>&gt; 7</td><td>&gt; 4</td><td>&gt; 70 mg/l</td><td>3000 cups</td></tr>
+                <tr><td>Level 2</td><td>&gt; 13</td><td>&gt; 7</td><td>&gt; 130 mg/l</td><td>2000 cups</td></tr>
+                <tr><td>Level 3</td><td>&gt; 25</td><td>&gt; 14</td><td>&gt; 250 mg/l</td><td>1500 cups</td></tr>
+                <tr><td>Level 4 (Default)</td><td>&gt; 38</td><td>&gt; 21</td><td>&gt; 380 mg/l</td><td>1000 cups</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="descaling">
+            <h4>🧼 pp. 19–20 — Official Descaling Procedure (~20 min)</h4>
+            <ol>
+              <li><strong>Empty</strong> drip tray and used capsule container.</li>
+              <li>Fill water tank with <strong>2 units Nespresso descaling liquid</strong> + potable water up to <strong>MAX</strong>.</li>
+              <li>Place a <strong>&ge; 1.2 L (41 oz)</strong> container under coffee outlet; turn Temp dial to <strong>0 (OFF)</strong>.</li>
+              <li>Hold <strong>Brew 6s</strong> (both dials flash) → select <strong>Ristretto</strong> + press Brew → Temp dial <strong>High "I"</strong> + press Brew (Low "O" cancels). Ristretto blinks.</li>
+              <li>Press Brew to start descaling (coffee &amp; hot water outlets). If paused &amp; Maintenance LED blinks, empty tray/container, replace, and press Brew until tank empties.</li>
+              <li><strong>Rinse</strong> water tank, drip tray, and cup support thoroughly.</li>
+              <li>Refill tank with <strong>1.2 L (41 oz) fresh potable water</strong>; place empty container under outlet.</li>
+              <li>Press Brew to rinse until tank empties and machine switches <strong>OFF</strong> automatically. Empty tray. <em>(If Maintenance LED still blinks, &lt; 1.2 L was added — repeat Steps 7–8.)</em></li>
+            </ol>
+          </div>
+
+          <div class="manual-sec-card" data-manual-sec="troubleshooting">
+            <h4>🔧 p. 21 — Troubleshooting &amp; LED Signals</h4>
+            <table class="manual-table">
+              <thead>
+                <tr><th>Signal / Symptom</th><th>Meaning &amp; Action</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Brew ON + Maint LED Slow Blink</td><td><strong>Descaling required.</strong></td></tr>
+                <tr><td>Brew OFF + Maint LED Steady ON</td><td>Water tank empty and/or capsule tray full.</td></tr>
+                <tr><td>Maint ON + Brew OFF + Temp Fast Blink</td><td>Overheating or below 0&deg;C — wait a few minutes.</td></tr>
+                <tr><td>Nespresso Front LED ON</td><td>Capsule stock counter is empty.</td></tr>
+                <tr><td>Hot water stops late after Brew press</td><td>Normal behavior — short drain delay after stopping.</td></tr>
+                <tr><td>Capsule tray / drip tray stuck</td><td>Unplug, lift machine, push out via hole underneath &amp; clean.</td></tr>
+                <tr><td>Pairing fails</td><td>Keep phone within <strong>20 cm</strong>, no microwave active nearby.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="manualPdfPane" class="manual-pdf-pane hidden">
+          <p class="field-hint" style="margin-bottom:6px;">
+            Embedded vector PDF (<span id="manualPdfPageTag">Page 1</span>). Note: Android Chrome may prompt to open/download raw PDFs — switch to <strong>📱 In-App Reader</strong> for instant offline reading without downloading.
+          </p>
+          <iframe id="manualPdfFrame" class="manual-pdf-frame" title="Nespresso Expert Official Manual PDF"></iframe>
+        </div>
+      </div>
+    </div>
+
+    <!-- Packet Inspector Log Drawer -->
+    <div id="logsDrawer" class="modal-backdrop hidden">
+      <div class="modal-card logs-card">
+        <div class="modal-header">
+          <h3>📡 BLE Packet Inspector</h3>
+          <button id="btnCloseLogs" class="close-btn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="logs-toolbar">
+            <div class="logs-toolbar-actions">
+              <button id="btnCopyLogs" class="btn-sm">Copy Logs</button>
+            </div>
+            <button id="btnClearLogs" class="btn-sm btn-sm-danger">Clear 0 Events</button>
+          </div>
+          <div id="logConsole" class="log-console">
+            <div id="initLogEntry" class="log-entry info">[System] Notpresso Expert ready to connect to EN 350.G</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
