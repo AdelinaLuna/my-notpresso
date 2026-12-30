@@ -6,7 +6,7 @@ let themeEl;
 let choice = 'auto';
 
 // null when the saved preferences cannot be read.
-function readPrefs() {
+export function readPrefs() {
   try {
     const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
     return prefs && typeof prefs === 'object' ? prefs : null;
@@ -47,6 +47,22 @@ export function setDrinkArt(on) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), drinkIcons: on }));
   } catch { /* storage blocked: the switch lasts for this session */ }
+}
+
+// Brew cards remember each one's last used choice unless this is switched off (Settings). Stored as rememberLastUsed.
+let rememberLast = readPrefs()?.rememberLastUsed !== false;
+export const getRememberLastUsed = () => rememberLast;
+
+export function setRememberLastUsed(on) {
+  rememberLast = on;
+  savePrefs({ rememberLastUsed: on });
+}
+
+// Merges `patch` into the saved preferences, keeping the other keys. An undefined value removes its key.
+export function savePrefs(patch) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), ...patch }));
+  } catch { /* storage blocked: the change lasts for this session */ }
 }
 
 export function setScheme(scheme) {

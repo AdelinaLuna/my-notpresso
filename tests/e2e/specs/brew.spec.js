@@ -382,7 +382,7 @@ test('the brew sheet shows its phase cup and steam only while drink icons are on
   await ui.expectBrewSheetClosed();
 
   await ui.openSettings();
-  await page.locator('#sheet-settings m3e-switch').click();
+  await page.locator('#sheet-settings .setting-switch', { hasText: 'Drink icons' }).locator('m3e-switch').click();
   await ui.closeSettings();
   await ui.brewPreset('espresso');
   await expect(art).toBeVisible();

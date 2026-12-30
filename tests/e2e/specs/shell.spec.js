@@ -279,7 +279,24 @@ test("a sheet's last item, scrolled to the end, clears a 56px browser toolbar", 
 
 // Drink icons and the brew animation: a Settings switch, off by default, stored in the M3 prefs beside the theme.
 const prefs = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('notpresso_m3_prefs')));
-const drinkIconSwitch = (page) => page.locator('#sheet-settings m3e-switch');
+const drinkIconSwitch = (page) => page.locator('#sheet-settings .setting-switch', { hasText: 'Drink icons' }).locator('m3e-switch');
+const rememberSwitch = (page) => page.locator('#sheet-settings .setting-switch', { hasText: 'Remember last used' }).locator('m3e-switch');
+const cardLine = (page, key) => page.locator(`.preset[data-drink="${key}"] .preset-sub`);
+const HOT_WATER_DEFAULT = 'Clean Bypass Spout (Default 250 ml • Max 90°C)';
+const HOT_WATER_LAST = 'Clean Bypass Spout (Last used 180 ml • Max 90°C)';
+
+// Dispenses 180 ml from the expanded Hot Water card, then closes the brew sheet on Ready.
+async function dispense180(ui, machine, page) {
+  await ui.connect();
+  await machine.clearWrites();
+  await ui.expandPreset('hotwater');
+  await ui.setPresetVolume('hotwater', 'water', 180);
+  await ui.brewPresetTweaked('hotwater');
+  await expect.poll(async () => (await machine.writes()).length).toBe(2); // recipe, then the brew: the start is tracked
+  await machine.pushStatus({ state: 4 });
+  await machine.pushStatus({ state: 2 });
+  await ui.expectBrewSheetClosed();
+}
 
 test('drink icons are off by default, and the Settings switch shows them without a reload', async ({ page }) => {
   await openApp(page);
@@ -316,4 +333,71 @@ test('the Settings links go from the new UI to Classic and back', async ({ page 
   await expect(page.locator('a', { hasText: 'Switch to Classic UI' })).toHaveAttribute('href', './classic.html');
   await page.goto('classic.html');
   await expect(page.locator('a', { hasText: 'Switch to Material UI' })).toHaveAttribute('href', './index.html');
+});
+
+// Last used: a card that started a brew names it, until the brew is forgotten or the setting is off.
+test('Last used: a dispensed volume replaces Default on its card, also after a reload, and Reset default forgets it', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+  await dispense180(ui, machine, page);
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_LAST);
+  expect(await prefs(page)).toEqual({ lastUsed: { hotwater: { coffeeMl: 0, waterMl: 180, temp: 2 } } });
+
+  await page.reload();
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_LAST);
+
+  await ui.expandPreset('hotwater');
+  await ui.resetPreset('hotwater');
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+  expect(await prefs(page)).toEqual({});
+  await page.reload();
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+});
+
+test('Last used: the one-tap button brews the remembered choice after a reload, with the same writes', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await dispense180(ui, machine, page);
+  const dispensed = await machine.writes();
+  await page.reload();
+  await ui.connect();
+  await machine.clearWrites();
+  await page.locator('.preset[data-drink="hotwater"] .preset-quick').click();
+  await expect.poll(() => machine.writes()).toEqual(dispensed);
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_LAST);
+});
+
+test('Last used: the switch off forgets every choice, stores nothing while off, and on again starts from the defaults', async ({ page }) => {
+  const { ui, machine } = await openApp(page);
+  await dispense180(ui, machine, page);
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_LAST);
+
+  await page.locator('#btnSettings').click();
+  await expect(rememberSwitch(page)).toHaveJSProperty('checked', true);
+  await rememberSwitch(page).click();
+  await page.locator('#sheet-settings').getByRole('button', { name: 'Close' }).click();
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+  expect(await prefs(page)).toEqual({ rememberLastUsed: false });
+
+  await machine.clearWrites();
+  await ui.setPresetVolume('hotwater', 'water', 180);
+  await ui.brewPresetTweaked('hotwater');
+  await expect.poll(async () => (await machine.writes()).length).toBe(2); // recipe, then the brew: the start is tracked
+  await machine.pushStatus({ state: 4 });
+  await machine.pushStatus({ state: 2 });
+  await ui.expectBrewSheetClosed();
+  await page.reload();
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+  expect(await prefs(page)).toEqual({ rememberLastUsed: false });
+});
+
+test('Last used: bad stored choices are ignored and the page still starts with its defaults', async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => localStorage.setItem('notpresso_m3_prefs', JSON.stringify({
+    scheme: 'dark',
+    lastUsed: { hotwater: { coffeeMl: 0, waterMl: 999, temp: 2 }, espresso: { coffeeMl: 40, waterMl: 0, temp: 9 } }
+  })));
+  await page.reload();
+  await expect(cardLine(page, 'hotwater')).toHaveText(HOT_WATER_DEFAULT);
+  await expect(cardLine(page, 'espresso')).not.toContainText('Last used');
+  await expect(theme(page)).toHaveAttribute('scheme', 'dark');
 });
