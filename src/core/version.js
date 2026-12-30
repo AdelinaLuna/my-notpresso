@@ -1,0 +1,2 @@
+// Single source of truth for the app version; both UIs and the service worker registration use it.
+export const APP_VERSION = '1.1.0';

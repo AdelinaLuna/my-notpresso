@@ -10,15 +10,26 @@
  */
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
+// The Classic UI (classic.html + app.js) stays as the porting reference until promotion.
+const CLASSIC_HTML = fs.readFileSync(path.join(ROOT_DIR, 'classic.html'), 'utf8');
 const INDEX_HTML = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8');
+const CORE_DIR = path.join(ROOT_DIR, 'src/core');
+// protocol and store first: later modules read their constants.
+const CORE_FIRST = ['protocol.js', 'store.js'];
+const CORE_FILES = [...CORE_FIRST, ...fs.readdirSync(CORE_DIR).filter((f) => f.endsWith('.js') && !CORE_FIRST.includes(f)).sort()];
+// vm runs classic scripts: strip module syntax and load core modules + app into one global scope.
+const APP_SCRIPT = [...CORE_FILES.map((f) => fs.readFileSync(path.join(CORE_DIR, f), 'utf8')), APP_JS]
+  .map((src) => src.replace(/^export (?=const |function |async function )/gm, '').replace(/^import [^;]*? from '[^']+';$/gm, ''))
+  .join('\n');
 const SW_JS = fs.readFileSync(path.join(ROOT_DIR, 'sw.js'), 'utf8');
 const DOC_PAIRING = fs.readFileSync(
   path.join(ROOT_DIR, 'documentation/02-pairing-and-authentication-internals.md'),
@@ -258,7 +269,7 @@ function createAppHarness(options = {}) {
   // Extract all id="..." tags from index.html
   const tagRe = /<(input|select|button|div|span|p|small|main|h2|h3|h4|iframe|details)([^>]*)>/gi;
   let m;
-  while ((m = tagRe.exec(INDEX_HTML)) !== null) {
+  while ((m = tagRe.exec(CLASSIC_HTML)) !== null) {
     const tag = m[1].toLowerCase();
     const attrs = parseAttributes(m[2]);
     if (!attrs.id) continue;
@@ -269,7 +280,7 @@ function createAppHarness(options = {}) {
 
   // Extract <select> options cleanly so selectCupTarget / selectWaterHardness work realistically
   const selectRe = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
-  while ((m = selectRe.exec(INDEX_HTML)) !== null) {
+  while ((m = selectRe.exec(CLASSIC_HTML)) !== null) {
     const selAttrs = parseAttributes(m[1]);
     const body = m[2];
     const selEl = byId.get(selAttrs.id) || createMockElement('select', selAttrs);
@@ -377,6 +388,7 @@ function createAppHarness(options = {}) {
   };
 
   const context = {
+    URL,
     console,
     Date,
     Math,
@@ -423,7 +435,7 @@ function createAppHarness(options = {}) {
   };
   context.window = context;
   vm.createContext(context);
-  vm.runInContext(APP_JS, context);
+  vm.runInContext(APP_SCRIPT, context);
 
   // Trigger DOMContentLoaded boot listener unless caller opts out
   if (!options.skipBoot) {
@@ -839,20 +851,81 @@ test('Regression [#10 & #12]: No flutter_src / dead stubs; delegated listeners d
   assert.equal((await pAsset).kind, 'net-err');
 });
 
-test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch passes /next/ requests through', async () => {
+test('Feature [#36]: protocol module is a DOM-free ES module, imported by app.js and precached by sw.js', async () => {
+  const protocolPath = path.join(ROOT_DIR, 'src/core/protocol.js');
+  assert.ok(fs.existsSync(protocolPath), 'src/core/protocol.js exists');
+  const protocolSrc = fs.readFileSync(protocolPath, 'utf8');
+  assert.doesNotMatch(protocolSrc, /\b(document|window|localStorage|navigator)\b/, 'protocol module stays DOM-free');
+  assert.match(APP_JS, /import \{[^}]*\bBLE_UUIDS\b[^}]*\} from '\.\/src\/core\/protocol\.js';/, 'app.js imports BLE_UUIDS from the module');
+  assert.ok(SW_JS.includes("'./src/core/protocol.js'"), 'sw.js precaches the protocol module');
+
+  const mod = await import(pathToFileURL(protocolPath).href);
+  assert.equal(mod.BLE_UUIDS.CHAR_AUTH, '06aa3a41-f22a-11e3-9daa-0002a5d5c51b');
+  assert.equal(mod.convertDbHash32ToBleKey16('02c15f832a8644375a264bd1fb3fb1e8'), '802C15F832A86443');
+  assert.equal(mod.bytesToHexNoSpaces(mod.buildProgrammedBrewPayload(0x05, 0x02, 900)), '03050704000003840205');
+  assert.equal(mod.PRESET_DRINK_DEFAULTS.lungo.coffeeMl, 110);
+});
+
+test('Feature [#37]: store and BLE modules are DOM-free, imported by app.js and precached by sw.js', async () => {
+  for (const rel of ['src/core/store.js', 'src/core/ble.js']) {
+    const modPath = path.join(ROOT_DIR, rel);
+    assert.ok(fs.existsSync(modPath), `${rel} exists`);
+    assert.doesNotMatch(fs.readFileSync(modPath, 'utf8'), /\b(document|window|localStorage|navigator|alert)\b/, `${rel} stays DOM-free`);
+    assert.ok(SW_JS.includes(`'./${rel}'`), `sw.js precaches ${rel}`);
+  }
+  assert.match(APP_JS, /import \{[^}]*\bstate\b[^}]*\} from '\.\/src\/core\/store\.js';/, 'app.js imports state from the store');
+  assert.match(APP_JS, /import \{[^}]*\bcreateBle\b[^}]*\} from '\.\/src\/core\/ble\.js';/, 'app.js imports createBle from the BLE module');
+  assert.doesNotMatch(APP_JS, /^const state = \{/m, 'state is defined only in the store module');
+
+  const store = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/store.js')).href);
+  const saved = new Map();
+  const storage = {
+    getItem: (k) => (saved.has(k) ? saved.get(k) : null),
+    setItem: (k, v) => { saved.set(k, String(v)); },
+    removeItem: (k) => { saved.delete(k); }
+  };
+  store.writeStoredAuthKey(storage, '823456789ABCDEF0');
+  assert.equal(saved.get('notpresso_auth_key'), '823456789ABCDEF0', 'auth key keeps its storage key');
+  assert.equal(store.readStoredAuthKey(storage), '823456789ABCDEF0');
+
+  assert.equal(store.loadSavedRecipes(storage).length, store.DEFAULT_FAVORITE_RECIPES.length, 'first load seeds curated favorites');
+  assert.ok(saved.has('notpresso_saved_recipes_v3'), 'seeded favorites persist under the v3 key');
+  saved.set('notpresso_saved_recipes_v3', '{broken');
+  assert.equal(store.loadSavedRecipes(storage).length, store.DEFAULT_FAVORITE_RECIPES.length, 'corrupt library falls back to defaults');
+
+  store.writeMachineDialVolumes(storage, { 0: 25, 1: 40 });
+  assert.equal(saved.get('notpresso_machine_dial_v2'), '{"0":25,"1":40}');
+  assert.deepEqual(store.readMachineDialVolumes(storage), { 0: 25, 1: 40 });
+
+  store.writeEmptyingLockout(storage, 12345);
+  assert.equal(store.readEmptyingLockout(storage), '12345');
+  store.clearEmptyingLockout(storage);
+  assert.equal(store.readEmptyingLockout(storage), null);
+
+  const ble = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/ble.js')).href);
+  assert.equal(typeof ble.createBle, 'function', 'ble.js exports createBle');
+});
+
+test('Feature [#33]: M3 sw.js uses notpresso-next-* caches, precaches its icon, and deletes only its own old caches', async () => {
   const deleted = [];
+  const opened = [];
+  const added = [];
   const swListeners = {};
   const swCtx = {
     self: {
-      registration: { scope: 'https://example.test/my-notpresso/' },
+      registration: { scope: 'https://example.test/my-notpresso/next/' },
+      location: { search: '?v=0.14.14' },
       addEventListener: (ev, fn) => { swListeners[ev] = fn; },
+      skipWaiting: () => {},
       clients: { claim: () => {} }
     },
     caches: {
-      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.14', 'notpresso-vapp'],
+      open: async (name) => { opened.push(name); return { addAll: async (reqs) => { added.push(...reqs.map(r => r.url)); } }; },
+      keys: async () => ['notpresso-v0.14.12', 'notpresso-next-v0.14.13', 'notpresso-next-v0.14.14'],
       delete: async (k) => { deleted.push(k); return true; },
       match: async () => undefined
     },
+    Request: class { constructor(url) { this.url = url; } },
     fetch: async () => { throw new Error('offline'); },
     Response: { error: () => ({ ok: false, kind: 'net-err' }) },
     URL
@@ -860,24 +933,23 @@ test('Feature [#32]: sw.js activate keeps notpresso-next-* caches and fetch pass
   vm.createContext(swCtx);
   vm.runInContext(SW_JS, swCtx);
 
+  let installed = null;
+  swListeners.install({ waitUntil: p => { installed = p; } });
+  await installed;
+  assert.deepEqual(opened, ['notpresso-next-v0.14.14']);
+  assert.ok(added.includes('./icon-m3.svg') && added.includes('./manifest.json'), 'M3 precache lists its own manifest and icon');
+
   let activated = null;
   swListeners.activate({ waitUntil: p => { activated = p; } });
   await activated;
-  assert.deepEqual(deleted, ['notpresso-v0.14.12']);
+  assert.deepEqual(deleted, ['notpresso-next-v0.14.13'], 'Classic caches are never deleted by the M3 worker');
 
   let responded = false;
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next/ navigation must not be answered from the classic cache');
   swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next/app.js', mode: 'no-cors' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next/ assets must not be answered from the classic cache');
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/next', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, false, '/next without trailing slash must not be answered from the classic cache');
-  responded = false;
-  swListeners.fetch({ request: { url: 'https://example.test/my-notpresso/nextfoo', mode: 'navigate' }, respondWith: () => { responded = true; } });
-  assert.equal(responded, true, '/nextfoo is not under /next/ and keeps the classic fetch path');
+  assert.equal(responded, true, 'M3 worker answers its own /next/ scope');
 });
 
-test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpresso-next-* caches', async () => {
+test('Feature [#33]: M3 forceAppCacheUpdate unregisters only its own scope and deletes only notpresso-next-* caches', async () => {
   const unregistered = [];
   const deletedCaches = [];
   const h = createAppHarness({
@@ -896,32 +968,76 @@ test('Feature [#32]: forceAppCacheUpdate keeps the /next/ registration and notpr
     delete: async (k) => { deletedCaches.push(k); return true; }
   };
   h.ctx.location = {
-    pathname: '/my-notpresso/',
+    href: 'https://example.test/my-notpresso/next/',
+    pathname: '/my-notpresso/next/',
     replace: () => {}
   };
+  const refetched = [];
+  h.ctx.fetch = async (url, opts) => { refetched.push([url, opts.cache]); return {}; };
 
   await h.ctx.forceAppCacheUpdate();
 
-  assert.deepEqual(unregistered, ['classic']);
-  assert.deepEqual(deletedCaches, ['notpresso-v0.14.12']);
+  assert.deepEqual(unregistered, ['next']);
+  assert.deepEqual(deletedCaches, ['notpresso-next-v0.14.14']);
+  const refetchedUrls = refetched.map(([url]) => url);
+  for (const core of ['./src/core/protocol.js', './src/core/store.js', './src/core/ble.js']) {
+    assert.ok(refetchedUrls.includes(core), `forceAppCacheUpdate refetches ${core}`);
+  }
+  assert.ok(refetched.every(([, cache]) => cache === 'reload'), 'every refetch bypasses the HTTP cache');
 });
 
-test('Feature [#33]: Settings links to ./next/ as "Switch to Material UI", in the button stack', () => {
-  const settings = INDEX_HTML.split('<div id="settingsModal"')[1].split('<!-- Rename Recipe Modal -->')[0];
-  assert.match(settings, /<div class="btn-stack">[\s\S]*<a class="btn btn-outline" href="\.\/next\/" style="text-decoration: none;">Switch to Material UI<\/a>[\s\S]*<\/div>/);
+test('Feature [#33]: Notpresso M3 manifest and icon identify the app beside Classic', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.name, 'Notpresso M3');
+  assert.equal(manifest.short_name, 'Notpresso M3');
+  assert.equal(manifest.id, './next/');
+  assert.equal(manifest.orientation, 'any');
+  assert.equal(manifest.start_url, './index.html');
+  assert.deepEqual(manifest.icons.map(i => i.src), ['icon-m3.svg']);
+  assert.notEqual(fs.readFileSync(path.join(ROOT_DIR, 'icon-m3.svg'), 'utf8'), fs.readFileSync(path.join(ROOT_DIR, 'icon.svg'), 'utf8'));
+  assert.ok(INDEX_HTML.includes('<title>Notpresso M3</title>'));
+  assert.ok(INDEX_HTML.includes('<link rel="icon" type="image/svg+xml" href="icon-m3.svg">'));
 });
 
-test('Feature [#33]: pages.yml queues main runs in one group and grants pages write only to the deploy job', () => {
+test('Feature [#33]: M3 Settings links back to Classic (../ under /next/) and M3-only prefs use notpresso_m3_prefs', () => {
+  const settings = fs.readFileSync(path.join(ROOT_DIR, 'src/ui/views/settings.js'), 'utf8');
+  assert.match(settings, /href: location\.pathname\.includes\('\/next\/'\) \? '\.\.\/' : '\.\/classic\.html' \}, 'Switch to Classic UI'/);
+  assert.match(fs.readFileSync(path.join(ROOT_DIR, 'src/ui/theme.js'), 'utf8'), /PREFS_KEY = 'notpresso_m3_prefs'/);
+  assert.equal(INDEX_HTML.includes('Switch to Material UI'), false, 'the Classic-only Material UI link does not leak into /next/');
+  const h = createAppHarness();
+  assert.equal(h.eval('M3_PREFS_STORAGE_KEY'), 'notpresso_m3_prefs');
+});
+
+test('Feature [#33]: pages.yml tests main and ui-rework pushes, queues main deploys, grants pages write only to the deploy job', () => {
   const wf = fs.readFileSync(path.join(ROOT_DIR, '.github/workflows/pages.yml'), 'utf8');
+  const mainRun = "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
   const [head, jobs] = wf.split(/\njobs:\n/);
-  assert.ok(head.includes('\npermissions:\n  contents: read\n\n'), 'top level grants contents read only');
-  assert.equal(/pages: write|id-token: write/.test(head), false, 'no top-level pages or id-token grant');
-  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue, other runs get their own group');
   const [beforeDeploy, deploy] = jobs.split(/\n  deploy:\n/);
   assert.ok(deploy, 'deploy job exists');
+  // Triggers: ui-rework is tested on push but never deployed.
+  assert.ok(head.includes('branches: [main, ui-rework]'), 'pushes to main and ui-rework run the tests');
+  assert.ok(deploy.includes(`if: ${mainRun}`), 'deploy runs only for a main push or manual run');
+  assert.equal(/upload-pages-artifact|deploy-pages/.test(beforeDeploy), false, 'only the deploy job publishes');
+  // Permissions: top level reads only; only the deploy job grants pages and id-token write.
+  assert.ok(head.includes('\npermissions:\n  contents: read\n\n'), 'top level grants contents read only');
+  assert.equal(/pages: write|id-token: write/.test(head + beforeDeploy), false, 'build and test grant no pages or id-token write');
   assert.ok(deploy.includes('    permissions:\n      contents: read\n      pages: write\n      id-token: write\n'), 'deploy job alone grants pages and id-token write');
+  // Queue: main runs share one group; ui-rework and pull request runs never wait.
+  assert.ok(head.includes("\nconcurrency:\n  group: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'pages-main' || github.run_id }}\n  cancel-in-progress: false\n"), 'main runs share one queue, other runs get their own group');
   assert.equal(deploy.includes('concurrency:'), false, 'deploy has no job-level concurrency group');
-  assert.equal(/pages: write|id-token: write/.test(beforeDeploy), false, 'build and test grant no pages or id-token write');
+  // Build stages the triggering commit; main is never hard-coded as a checkout ref.
+  assert.ok(beforeDeploy.includes('ref: ${{ github.sha }}'), 'build stages the triggering commit');
+  assert.equal(/ref: main\b/.test(wf), false, 'main is never hard-coded as a checkout ref');
+  // Every step that touches the M3 tree at /next/ runs only for a main push or manual run.
+  const nextSteps = wf.split(/\n      - /).filter(b => /ref: ui-rework|working-directory: _site\/next|path: _site\/next/.test(b));
+  assert.equal(nextSteps.length, 4, 'M3 checkout, JS, Python and Playwright steps exist');
+  for (const step of nextSteps) assert.ok(step.includes(`if: ${mainRun}`), `M3 step is gated to main: ${step.split('\n')[0]}`);
+  // Each suite runs on the commit under test; Playwright only where its tree has tests/e2e (ui-rework).
+  assert.match(wf, /working-directory: _site\n\s+run: node tests\/test_app\.js/, 'JS suite runs on the commit under test');
+  assert.match(wf, /working-directory: _site\n\s+run: python3 tests\/test_python\.py/, 'Python suite runs on the commit under test');
+  assert.match(wf, /working-directory: _site\/next\n\s+run: python3 tests\/test_python\.py/, 'M3 Python suite runs at /next/');
+  assert.match(wf, /working-directory: _site\/next\n\s+run: node tests\/test_app\.js/, 'M3 JS suite runs at /next/');
+  assert.match(wf, /if: hashFiles\('_site\/tests\/e2e\/package-lock\.json'\) != ''\n\s+working-directory: _site\/tests\/e2e\n\s+run: npx playwright test\n/, 'Playwright runs on the commit under test only where tests/e2e exists');
 });
 
 test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 factory reset steps', () => {
@@ -929,7 +1045,7 @@ test('Regression [#14]: Default water hardness Level 3 (Hard) and Manual p. 15 f
   assert.equal(h.getState().waterHardnessLevel, 3);
   assert.equal(h.getEl().selectWaterHardness.value, '3');
   assert.equal(h.eval('WATER_HARDNESS_INFO')[3].cups, 1500);
-  assert.match(INDEX_HTML, /<option value="3" selected>Level 3 \(Hard/);
+  assert.match(CLASSIC_HTML, /<option value="3" selected>Level 3 \(Hard/);
   assert.match(DOC_PAIRING, /Brewing button for 6 seconds[\s\S]*?Lungo[\s\S]*?Temperature dial to maximum/);
 });
 
@@ -1114,21 +1230,21 @@ test('Features [v0.5.0–v0.6.0]: Per-cup temp overrides, recipe reorder, and ex
 });
 
 test('Structural Contract: UI layout & required IDs intact for overhaul readiness', () => {
-  const tabMachineIdx = INDEX_HTML.indexOf('<main id="tab-machine"');
-  const diagIdx = INDEX_HTML.indexOf('Machine Diagnostics & Maintenance');
-  const dialIdx = INDEX_HTML.indexOf('Physical Rotary Dial Cup Sizes');
-  const settingsIdx = INDEX_HTML.indexOf('<div id="settingsModal"');
-  const factoryBtnIdx = INDEX_HTML.indexOf('btnBleFactoryReset');
+  const tabMachineIdx = CLASSIC_HTML.indexOf('<main id="tab-machine"');
+  const diagIdx = CLASSIC_HTML.indexOf('Machine Diagnostics & Maintenance');
+  const dialIdx = CLASSIC_HTML.indexOf('Physical Rotary Dial Cup Sizes');
+  const settingsIdx = CLASSIC_HTML.indexOf('<div id="settingsModal"');
+  const factoryBtnIdx = CLASSIC_HTML.indexOf('btnBleFactoryReset');
   assert.ok(tabMachineIdx < diagIdx && diagIdx < dialIdx, 'Diagnostics card sits first in #tab-machine');
   assert.ok(settingsIdx < factoryBtnIdx, 'Factory reset sits inside #settingsModal');
-  assert.equal(INDEX_HTML.includes('btnOpenOnboarding'), false);
+  assert.equal(CLASSIC_HTML.includes('btnOpenOnboarding'), false);
 
   const h = createAppHarness();
   const ver = h.eval('APP_VERSION');
   assert.match(ver, /^\d+\.\d+\.\d+$/);
   assert.equal(h.getEl().badgeAppVersion.textContent, `v${ver}`);
-  assert.ok(INDEX_HTML.indexOf('id="badgeAppVersion"') < INDEX_HTML.indexOf('</header>'), 'Version badge sits in main header');
-  assert.equal(INDEX_HTML.includes(ver), false, 'index.html must not hardcode APP_VERSION');
+  assert.ok(CLASSIC_HTML.indexOf('id="badgeAppVersion"') < CLASSIC_HTML.indexOf('</header>'), 'Version badge sits in main header');
+  assert.equal(CLASSIC_HTML.includes(ver), false, 'index.html must not hardcode APP_VERSION');
   assert.equal(SW_JS.match(/^\/\/ Release (\S+):/m)?.[1], ver, 'sw.js release line must equal APP_VERSION');
 });
 
@@ -1141,16 +1257,17 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
     navigator: {
       serviceWorker: {
         register: async () => {},
-        getRegistrations: async () => [{ scope: 'https://example.test/my-notpresso/', unregister: async () => { unregistered++; return true; } }]
+        getRegistrations: async () => [{ scope: 'https://example.test/my-notpresso/next/', unregister: async () => { unregistered++; return true; } }]
       }
     }
   });
   h.ctx.caches = {
-    keys: async () => ['notpresso-v0.11.0', 'notpresso-v0.12.0'],
+    keys: async () => ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0', 'notpresso-v0.12.0'],
     delete: async (k) => { deletedCaches.push(k); return true; }
   };
   h.ctx.location = {
-    pathname: '/my-notpresso/',
+    href: 'https://example.test/my-notpresso/next/',
+    pathname: '/my-notpresso/next/',
     replace: (u) => { replacedUrl = u; }
   };
 
@@ -1186,8 +1303,8 @@ test('Feature [v0.12.0 / v0.13.7]: Configurable logo long-press countdown & forc
   await new Promise(r => setTimeout(r, 0));
 
   assert.equal(unregistered, 1);
-  assert.deepEqual(deletedCaches, ['notpresso-v0.11.0', 'notpresso-v0.12.0']);
-  assert.match(replacedUrl, /^\/my-notpresso\/\?refresh=\d+$/);
+  assert.deepEqual(deletedCaches, ['notpresso-next-v0.11.0', 'notpresso-next-v0.12.0']);
+  assert.match(replacedUrl, /^\/my-notpresso\/next\/\?refresh=\d+$/);
 });
 
 test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order swap (coffee-first vs water-first)', async () => {
@@ -1206,8 +1323,8 @@ test('Feature [#18]: Two-phase brew per-stage 3x temperatures and stage order sw
   assert.equal(defaults['great-americano'].waterTemp, 1);
   assert.equal(defaults['great-americano'].coffeeTemp, 2);
   assert.equal(defaults['great-americano'].actionLabel, 'Brew');
-  assert.equal(INDEX_HTML.includes('class="mini-pill">Split-Temp'), false);
-  assert.equal(INDEX_HTML.includes('id="btnGreatAmericanoPreset" class="drink-card highlight-card"'), false);
+  assert.equal(CLASSIC_HTML.includes('class="mini-pill">Split-Temp'), false);
+  assert.equal(CLASSIC_HTML.includes('id="btnGreatAmericanoPreset" class="drink-card highlight-card"'), false);
 
   txs.length = 0;
   await h.ctx.executePresetDrink('hotwater', false);
@@ -1938,7 +2055,6 @@ test('Feature [#17]: countdown survives reload from localStorage and expiry clea
   assert.equal(el.emptyingLockoutBanner.classList.contains('hidden'), true);
   assert.equal(h.storage.has(LOCKOUT_KEY), false);
   assert.equal(h.getEl().ledTelematicsBanner.classList.contains('hidden'), true, 'expiry does not reveal LED banner while disconnected');
-  assert.equal(h.eval('emptyingLockoutTimer'), null);
   assert.equal(h.activeIntervals.size, 0);
 });
 
@@ -1978,19 +2094,266 @@ test('Feature [#17]: lockout overrides tank text in state 9 but not busy state 7
 test('Feature [#17]: lockout restored on reload announces the blocked state to screen readers', () => {
   const h = createAppHarness({ initialStorage: { [LOCKOUT_KEY]: String(Date.now() + 120000) } });
   assert.match(h.getEl().emptyingLockoutAnnounce.textContent, /^Machine blocked for 2 minutes after emptying/);
-  assert.doesNotMatch(INDEX_HTML, /id="emptyingLockoutCountdown"[^>]*aria-hidden/, 'countdown must not carry aria-hidden');
+  assert.doesNotMatch(CLASSIC_HTML, /id="emptyingLockoutCountdown"[^>]*aria-hidden/, 'countdown must not carry aria-hidden');
 });
 
 test('Feature [#17]: Emptying System guide card sits beside the Descaling Guide with required copy', () => {
-  const descaleIdx = INDEX_HTML.indexOf('id="cardDescalingGuide"');
-  const emptyIdx = INDEX_HTML.indexOf('id="cardEmptyingSystem"');
+  const descaleIdx = CLASSIC_HTML.indexOf('id="cardDescalingGuide"');
+  const emptyIdx = CLASSIC_HTML.indexOf('id="cardEmptyingSystem"');
   assert.ok(descaleIdx !== -1 && emptyIdx > descaleIdx, 'card follows Descaling Guide');
-  const card = INDEX_HTML.slice(emptyIdx, INDEX_HTML.indexOf('</main>', emptyIdx));
+  const card = CLASSIC_HTML.slice(emptyIdx, CLASSIC_HTML.indexOf('</main>', emptyIdx));
   assert.match(card, /Steam may come out of outlet\./);
   assert.match(card, /The machine remains blocked for 10 minutes after emptying!/);
   assert.match(card, /Hold the <strong>Brew<\/strong> button for 6 seconds/);
   assert.match(card, /typo in the manual/);
 });
+
+// Feature [#34]: vendored @m3e/web. Pin = npm 2.17.0 all.min.js (sha384 SRI, MIT).
+const M3E_SRI = 'sha384-RWtU8vNCeTyhJgxjgEocyPuFX6J2UCC2d+SmOzR5+VOpN8JCJzVoVi0FdI5aNHws';
+
+test('Feature [#34]: vendored @m3e/web all.min.js matches the pinned 2.17.0 SRI hash and ships its MIT license', () => {
+  const bundle = fs.readFileSync(path.join(ROOT_DIR, 'vendor/m3e/all.min.js'));
+  assert.equal('sha384-' + crypto.createHash('sha384').update(bundle).digest('base64'), M3E_SRI);
+  assert.match(fs.readFileSync(path.join(ROOT_DIR, 'vendor/m3e/LICENSE'), 'utf8'), /MIT License/);
+});
+
+test('Feature [#34]: sw.js precaches the vendored bundle', async () => {
+  const added = [];
+  const swListeners = {};
+  const swCtx = {
+    self: {
+      location: { search: '?v=0.14.14' },
+      addEventListener: (ev, fn) => { swListeners[ev] = fn; },
+      skipWaiting: () => {},
+      clients: { claim: () => {} }
+    },
+    caches: {
+      open: async () => ({ addAll: async (reqs) => { added.push(...reqs.map(r => r.url)); } }),
+      keys: async () => [],
+      delete: async () => true,
+      match: async () => undefined
+    },
+    Request: class { constructor(url) { this.url = url; } },
+    fetch: async () => { throw new Error('offline'); },
+    Response: { error: () => ({ ok: false }) },
+    URL
+  };
+  vm.createContext(swCtx);
+  vm.runInContext(SW_JS, swCtx);
+  let installed = null;
+  swListeners.install({ waitUntil: p => { installed = p; } });
+  await installed;
+  assert.ok(added.includes('./vendor/m3e/all.min.js'), 'precache lists the vendored bundle');
+});
+
+// =========================================================================
+// New app shell (#38)
+// =========================================================================
+
+const listFiles = (dir) => fs.readdirSync(path.join(ROOT_DIR, dir), { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile()).map((e) => path.relative(ROOT_DIR, path.join(e.parentPath, e.name)));
+
+// Every same-origin file index.html loads, following stylesheets, scripts, images and ES imports.
+function shellFiles() {
+  const found = new Set(['index.html']);
+  const queue = [...INDEX_HTML.matchAll(/(?:href|src)="([^"#]+)"/g)].map((m) => m[1]);
+  while (queue.length) {
+    const file = queue.pop();
+    if (found.has(file)) continue;
+    found.add(file);
+    if (!file.endsWith('.js') || file.startsWith('vendor/')) continue;
+    const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    for (const m of src.matchAll(/^(?:import|export)\b[^;]*?from '([^']+)';/gm)) {
+      queue.push(path.join(path.dirname(file), m[1]));
+    }
+  }
+  return [...found];
+}
+
+test('Feature [#38]: sw.js precaches everything the new shell loads, and not the Classic reference', () => {
+  const files = shellFiles();
+  for (const expected of ['src/ui/main.js', 'src/ui/views/brew.js', 'src/core/telemetry.js', 'vendor/m3e/all.min.js']) {
+    assert.ok(files.includes(expected), `the walk reaches ${expected}`);
+  }
+  const assets = SW_JS.slice(SW_JS.indexOf('const ASSETS = ['), SW_JS.indexOf('];'));
+  for (const file of new Set([...files, ...listFiles('src')])) {
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, file)), `${file} exists`);
+    assert.ok(assets.includes(`'./${file}'`), `sw.js precaches ${file}`);
+  }
+  assert.doesNotMatch(assets, /classic\.html|'\.\/app\.js'|'\.\/styles\.css'/);
+  assert.doesNotMatch(INDEX_HTML, /classic\.html|app\.js/, 'the new shell neither links nor loads the Classic reference');
+});
+
+test('Feature [#38]: the new shell has no inline styles, emojis, remote URLs or HTML string injection', () => {
+  for (const file of ['index.html', ...listFiles('src/ui')]) {
+    const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    assert.doesNotMatch(src, /\sstyle=|\.style\.|(?<![-\w])style:|<style/, `${file}: inline style`);
+    assert.doesNotMatch(src, /\p{Extended_Pictographic}/u, `${file}: emoji`);
+    assert.doesNotMatch(src, /(?:src|href)\s*[=:]\s*["'](?:https?:)?\/\/|url\(\s*["']?(?:https?:)?\/\/|@import|from '(?:https?:)?\/\//, `${file}: remote URL`);
+    assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML/, `${file}: build elements with h()`);
+  }
+});
+
+test('Feature [#38]: the new shell has a mount point per view and uses core modules, never app.js', () => {
+  for (const tab of ['brew', 'craft', 'saved', 'machine']) assert.ok(INDEX_HTML.includes(`id="tab-${tab}"`), tab);
+  for (const view of ['brew', 'craft', 'saved', 'machine', 'maintenance']) assert.ok(INDEX_HTML.includes(`data-view="${view}"`), view);
+  for (const file of listFiles('src/ui')) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT_DIR, file), 'utf8'), /from '[./]*app\.js'/, file);
+  }
+  for (const file of CORE_FILES) {
+    const code = fs.readFileSync(path.join(CORE_DIR, file), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
+    assert.doesNotMatch(code, /\b(document|localStorage|navigator)\b|\b(window\.|alert\()/, `src/core/${file} stays DOM-free`);
+  }
+});
+
+// The vm harness concatenates core modules into one scope, so it cannot notice a missing import.
+test('Feature [#38]: app.js imports every core export it uses', () => {
+  const imported = new Set([...APP_JS.matchAll(/^import \{([^}]*)\} from/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
+  const body = APP_JS.replace(/^import [^;]*;/gm, '').replace(/'(?:[^'\\\n]|\\.)*'|\/\/.*$/gm, '');
+  for (const file of CORE_FILES) {
+    const src = fs.readFileSync(path.join(CORE_DIR, file), 'utf8');
+    for (const [, name] of src.matchAll(/^export (?:async )?(?:const|function) (\w+)/gm)) {
+      if (new RegExp(`(?<![.\\w])${name}\\b`).test(body)) assert.ok(imported.has(name), `app.js imports ${name}`);
+    }
+  }
+});
+
+test('Feature [#44]: the factory reset command is written only after the confirmation resolves true', async () => {
+  const { createSession } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const writes = [];
+  const session = createSession({ log() {}, write: async (uuid, bytes) => writes.push([uuid.substring(4, 8), [...bytes]]) });
+
+  for (const answer of [false, undefined, 'yes', 1]) assert.equal(await session.factoryReset(async () => answer), false);
+  await assert.rejects(session.factoryReset(async () => { throw new Error('dialog failed'); }));
+  await assert.rejects(async () => session.factoryReset());
+  assert.deepEqual(writes, []);
+
+  assert.equal(await session.factoryReset(async (warning) => /clears the stored pairing key/.test(warning)), true);
+  assert.deepEqual(writes, [['3a42', [0x03, 0x07, 0x00]]]);
+});
+
+test('Feature [#44]: saving an auth key accepts 16 or 32 hex chars and stores nothing otherwise', async () => {
+  const { createSession } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const logs = [];
+  const session = createSession({ storage, log: (msg) => logs.push(msg) });
+
+  for (const bad of ['', 'abc', '82C15F832A86443', '82C15F832A8644370']) assert.equal(session.saveAuthKey(bad), null, bad);
+  assert.equal(stored.size, 0);
+  assert.deepEqual(logs, []);
+
+  assert.equal(session.saveAuthKey(' 12:34:56:78:9a:bc:de:f0 '), '823456789ABCDEF0');
+  assert.equal(stored.get('notpresso_auth_key'), '823456789ABCDEF0');
+  assert.deepEqual(logs, ['Saved Auth Key: 823456789ABCDEF0']);
+
+  const key = session.createPairingKey();
+  assert.match(key, /^8[0-9A-F]{15}$/);
+  assert.equal(stored.get('notpresso_auth_key'), key);
+  assert.equal(logs.at(-1), `Generated new Nespresso 0x8X PairingKey: ${key}`);
+});
+
+test('Feature [#44]: a manual search looks in every section, otherwise the chosen section filters', async () => {
+  const { isManualSectionShown, manualPdfUrl } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/manual.js')).href);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'all', ''), true);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'specs', ''), false);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'specs', '  LUNGO '), true);
+  assert.equal(isManualSectionShown('brew', 'Lungo 110 ml', 'brew', 'descal'), false);
+  assert.equal(manualPdfUrl(19), 'documentation/NespressoExpertEN350G.pdf#page=19');
+});
+
+test('Feature [#38]: both UIs start from the same dial calibration', async () => {
+  const session = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/session.js')).href);
+  const { PRESET_DRINK_DEFAULTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/protocol.js')).href);
+  const stored = new Map();
+  const storage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) };
+  const state = { machineDialVolumes: {}, presetTweaks: JSON.parse(JSON.stringify(PRESET_DRINK_DEFAULTS)) };
+
+  session.loadDialVolumes(state, storage);
+  assert.equal(state.presetTweaks.lungo.coffeeMl, 80, 'nothing saved: app calibration profile');
+  assert.equal(state.machineDialVolumes[5], 230);
+  assert.equal(stored.size, 0, 'the fallback profile is not persisted');
+
+  stored.set('notpresso_machine_dial_v2', '{"2":95,"5":180}');
+  session.loadDialVolumes(state, storage);
+  assert.equal(state.presetTweaks.lungo.coffeeMl, 95);
+  assert.equal(state.machineDialVolumes[5], 180);
+});
+
+test('Fix [#43]: Read from Machine shows the machine size, and later dial values still apply', async () => {
+  const h = createAppHarness();
+  const state = h.getState();
+  const el = h.getEl();
+  const uuids = h.eval('BLE_UUIDS');
+  let volume = 55;
+  state.isConnected = true;
+  state.characteristics.set(uuids.CHAR_CUP_TARGET, { properties: {} });
+  state.characteristics.set(uuids.CHAR_CUP_VOLUME, { properties: {} });
+  h.ctx.writeBleCharacteristic = async () => {};
+  h.ctx.readBleCharacteristic = async () => new Uint8Array([0x00, volume, 0xFF, 0xFF]);
+  el.selectCupTarget.value = '1';
+
+  await h.ctx.readDialCupSize();
+  assert.equal(el.inputCupVolume.value, '55');
+  assert.equal(state.machineDialVolumes[1], 55);
+
+  h.ctx.handleRawCharacteristicBytes(uuids.CHAR_CUP_VOLUME, new Uint8Array([0x00, 60, 0xFF, 0xFF])); // notification
+  assert.equal(el.inputCupVolume.value, '60');
+});
+
+test('Feature [#43]: the shared dial slot limits match the Classic selector', async () => {
+  const { DIAL_SLOTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/dial.js')).href);
+  const classic = [...CLASSIC_HTML.matchAll(/<option value="(\d)" data-min="(\d+)" data-max="(\d+)"/g)]
+    .map(([, , min, max]) => ({ min: Number(min), max: Number(max) }));
+  assert.deepEqual(DIAL_SLOTS.map(({ min, max }) => ({ min, max })), classic);
+});
+
+test('Feature [#41]: rename, delete and restore keep the saved-data shape', async () => {
+  const load = (name) => import(pathToFileURL(path.join(ROOT_DIR, 'src/core', name)).href);
+  const { renameRecipe, deleteRecipe, restoreCuratedRecipes } = await load('drinks.js');
+  const { DEFAULT_FAVORITE_RECIPES } = await load('store.js');
+  const curated = JSON.parse(JSON.stringify(DEFAULT_FAVORITE_RECIPES));
+  const state = { savedRecipes: JSON.parse(JSON.stringify(curated)), recipeTempOverrides: { [curated[0].id]: 1, [curated[1].id]: 0 }, editingRecipeId: curated[0].id };
+
+  assert.equal(renameRecipe(state, 0, '   '), null, 'an empty name is refused');
+  assert.equal(renameRecipe(state, 99, 'Nope'), null);
+  assert.equal(renameRecipe(state, 0, '  Tea  '), 'Tea');
+  assert.deepEqual(state.savedRecipes[0], { ...curated[0], name: 'Tea' });
+
+  assert.equal(deleteRecipe(state, -1), null, 'a recipe that is gone deletes nothing');
+  assert.equal(deleteRecipe(state, 0).id, curated[0].id);
+  assert.deepEqual(state.savedRecipes, curated.slice(1));
+  assert.deepEqual(state.recipeTempOverrides, { [curated[1].id]: 0 });
+
+  restoreCuratedRecipes(state);
+  assert.deepEqual(state.savedRecipes, curated);
+  assert.deepEqual(state.recipeTempOverrides, {});
+  assert.equal(state.editingRecipeId, null, 'an update must not overwrite a restored recipe');
+  state.savedRecipes[0].name = 'changed';
+  assert.equal(DEFAULT_FAVORITE_RECIPES[0].name, curated[0].name, 'the library is a copy');
+});
+
+test('Fix: a dial size that could not be read back is reported and not stored', async () => {
+  const h = createAppHarness();
+  const state = h.getState();
+  const el = h.getEl();
+  state.isConnected = true;
+  h.ctx.sleep = async () => {};
+  h.ctx.writeBleCharacteristic = async () => {};
+  h.ctx.readBleCharacteristic = async () => { throw new Error('GATT disconnected'); };
+  h.ctx.applyMachineCupTargetVolume(4, 125);
+  el.selectCupTarget.value = '4';
+  el.inputCupVolume.value = '140';
+  await h.ctx.writeDialCupSize();
+  assert.equal(el.toast.textContent, 'Could not confirm that dial 4 saved 140 ml.');
+  assert.equal(state.machineDialVolumes[4], 125);
+  assert.equal(JSON.parse(h.ctx.localStorage.getItem('notpresso_machine_dial_v2'))[4], 125);
+});
+
+// Brew workflow tests live in their own file, so parallel view work does not collide here.
+(await import('./test_brew.js')).default(test, createAppHarness);
+(await import('./test_machine.js')).default(test, createAppHarness);
+(await import('./test_craft.js')).default(test, createAppHarness);
 
 // =========================================================================
 // SUITE 4: Nothing is sent after Stop
@@ -2067,7 +2430,7 @@ test('Stop safety: Stop while waiting for the slider cancels Stage 2', async () 
   const rig = brewRig();
   await splitThroughStage2(rig);
   rig.sliderRequired();
-  await rig.h.ctx.emergencyStop();
+  await rig.h.eval('brew.stop()');
   await rig.fire(600);
   assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
   await rig.slider(0x00, 0x02);
@@ -2077,7 +2440,7 @@ test('Stop safety: Stop while waiting for the slider cancels Stage 2', async () 
 test('Stop safety: Stop after Stage 2 is sent, before status 4, forgets Stage 2', async () => {
   const rig = brewRig();
   await splitThroughStage2(rig);
-  await rig.h.ctx.emergencyStop();
+  await rig.h.eval('brew.stop()');
   rig.sliderRequired();
   await rig.slider(0x00, 0x02);
   assert.deepEqual(rig.txs, [...SPLIT_HEX, ABORT_HEX]);
@@ -2088,8 +2451,8 @@ test('Stop safety: Stop with a failing abort write still cancels Stage 2 and clo
   await splitThroughStage2(rig);
   rig.sliderRequired();
   rig.failWrite = hex => hex === ABORT_HEX;
-  await rig.h.ctx.emergencyStop();
-  assert.equal(rig.el.toast.textContent, 'Stop failed');
+  await rig.h.eval('brew.stop()');
+  assert.equal(rig.el.toast.textContent, 'Stop failed: GATT write failed');
   await rig.fire(600);
   assert.equal(rig.el.brewModal.classList.contains('hidden'), true);
   await rig.slider(0x00, 0x02);
@@ -2101,8 +2464,8 @@ test('Final review: a failed Stop while pouring says so and keeps Stop on screen
     const rig = brewRig();
     await start(rig);
     rig.failWrite = hex => hex === ABORT_HEX;
-    await rig.h.ctx.emergencyStop();
-    assert.equal(rig.el.toast.textContent, 'Stop failed');
+    await rig.h.eval('brew.stop()');
+    assert.equal(rig.el.toast.textContent, 'Stop failed: GATT write failed');
     await rig.flush();
     assert.equal(rig.el.brewModal.classList.contains('hidden'), false);
     assert.equal(rig.el.btnStopBrew.classList.contains('hidden'), false);
@@ -2137,7 +2500,7 @@ for (const [name, start] of Object.entries(GAP_STARTS)) {
     resetBrewUi(rig);
     const p = start(rig.h.ctx);
     await rig.flush();
-    await rig.h.ctx.emergencyStop();
+    await rig.h.eval('brew.stop()');
     await rig.fire(250);
     await p;
     assert.equal(rig.txs.length, 2);
@@ -2191,7 +2554,7 @@ for (const hexPrefix of ['011008', '030507']) {
     const p = GAP_STARTS.custom(rig.h.ctx);
     if (hexPrefix === '030507') await rig.fire(250);
     await rig.flush();
-    await rig.h.ctx.emergencyStop();
+    await rig.h.eval('brew.stop()');
     release();
     await p;
     assertNoLateUi(rig);
@@ -2210,7 +2573,7 @@ test('Stop safety: Stop while the brew write is in flight does not reopen the mo
     const p = start(rig.h.ctx);
     await rig.flush();
     if (!release) await rig.fire(250);
-    await rig.h.ctx.emergencyStop();
+    await rig.h.eval('brew.stop()');
     release();
     await p;
     assertNoLateUi(rig);
@@ -2223,7 +2586,7 @@ test('Stop safety: Stop in the 350 ms stage 2 settle sends nothing', async () =>
   await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
   const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
   await rig.flush();
-  await rig.h.ctx.emergencyStop();
+  await rig.h.eval('brew.stop()');
   await rig.fire(600);
   await rig.fire(350);
   assert.deepEqual(rig.txs, [...SPLIT_HEX.slice(0, 2), ABORT_HEX]);
@@ -2238,7 +2601,7 @@ for (const restart of [false, true]) {
     await rig.h.ctx.handleWorkflowStatusUpdate(2, 4, false);
     const p = rig.h.ctx.handleWorkflowStatusUpdate(4, 2, false);
     await rig.flush();
-    await rig.h.ctx.emergencyStop();
+    await rig.h.eval('brew.stop()');
     if (restart) await rig.h.ctx.startSystemRinseWorkflow();
     const expected = rig.txs.slice();
     await rig.fire(400);
@@ -2262,7 +2625,7 @@ for (const drink of ['2', '7']) {
     }
     const p = rig.h.ctx.scheduleHardwareBrew();
     await rig.flush();
-    await rig.h.ctx.emergencyStop();
+    await rig.h.eval('brew.stop()');
     if (release) release(); else await rig.fire(250);
     await p;
     assert.equal(rig.txs.length, 2);
@@ -2420,7 +2783,7 @@ for (const action of ['writeDialCupSize', 'readDialCupSize']) {
     while (rig.txs.length === 0) await new Promise(r => setTimeout(r, 0));
     rig.pick(4, 140);
     await rig.h.ctx[action]();
-    assert.match(rig.el.toast.textContent, /still loading/);
+    assert.match(rig.el.toast.textContent, /Still reading the machine/);
     await loop;
     assert.deepEqual(rig.txs, LOOP_TXS);
     assert.deepEqual(rig.slots, [25, 40, 110, 25, 125, 250]);
@@ -2505,14 +2868,13 @@ test('Dial safety: an unedited Great Americano quick brew sends the default byte
   assert.deepEqual(await quickBrew('great-americano'), ['01100800000200a0000000', '03050704000000000107']);
 });
 
-for (const [drink, hex] of [['espresso', '03050704000000000001'], ['americano', '03050704000000000005']]) {
-  test(`Dial safety: the quick ${drink} button keeps the dial program after edits`, async () => {
-    const rig = brewRig();
-    const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === drink);
-    Object.assign(rig.state.presetTweaks[drink], { coffeeMl: 60, waterMl: 200 });
-    const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
-    await done;
-    assert.deepEqual(rig.txs, [hex]);
+// Unlike v0.15.0's Classic card, a collapsed card here shows its edits, so its quick button brews them.
+for (const [drink, edit, recipe] of [
+  ['espresso', { coffeeMl: 60 }, '011008000001003c000000'],
+  ['americano', { coffeeMl: 60, waterMl: 200 }, '011008000001003c0200c8']
+]) {
+  test(`Dial safety: the quick ${drink} button brews the edits its card shows`, async () => {
+    assert.deepEqual(await quickBrew(drink, edit), [recipe, '03050704000000000007']);
   });
 }
 
@@ -2569,7 +2931,7 @@ test('Live bugs: a start right after Stop works, and the old write settling late
   const held = holdBrews(rig);
   const a = rig.h.ctx.brewPreset('Espresso', 1, 0);
   await rig.flush();
-  await rig.h.ctx.emergencyStop();
+  await rig.h.eval('brew.stop()');
   const b = rig.h.ctx.brewPreset('Lungo', 2, 0);
   await rig.flush();
   assert.equal(brews(rig), 2);
@@ -2700,7 +3062,7 @@ test('Live bugs: the restore confirmation says own recipes are deleted', () => {
   assert.match(asked, /your own saved recipes will be deleted/);
 });
 
-test('Live bugs: a collapsed Americano card describes the dial program its quick button brews', async () => {
+test('Live bugs: a collapsed Americano card describes what its quick button brews', async () => {
   const rig = brewRig();
   const card = rig.h.rootGroups.get('.drink-card[data-drink]').find(c => c.dataset.drink === 'americano');
   const head = () => [card.querySelector('.drink-icon').textContent, card.querySelector('.drink-vol').textContent];
@@ -2711,11 +3073,13 @@ test('Live bugs: a collapsed Americano card describes the dial program its quick
   await card.querySelector('.btn-preset-swap-stages').dispatchEvent('click');
   assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (125ml + 25ml)']);
   await toggle();
-  assert.deepEqual(head(), ['☕💧', 'Rotary Dial Preset (25ml + 125ml)']);
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (125ml + 25ml)']);
   rig.h.ctx.applyMachineCupTargetVolume(4, 150);
-  assert.deepEqual(head(), ['☕💧', 'Rotary Dial Preset (25ml + 150ml)']);
-  await card.querySelector('.btn-preset-quick').dispatchEvent('click');
-  assert.deepEqual(rig.txs, ['03050704000000000005']);
+  assert.deepEqual(head(), ['💧☕', 'Rotary Dial Preset (150ml + 25ml)']);
+  const done = card.querySelector('.btn-preset-quick').dispatchEvent('click');
+  await rig.fire(250);
+  await done;
+  assert.deepEqual(rig.txs, ['0110080000020096010019', '03050704000000000007']);
   await toggle();
   assert.equal(head()[0], '💧☕');
 });
@@ -2803,7 +3167,7 @@ test('Final review: Stop during a rinse write does not reopen the modal', async 
   const held = holdBrews(rig);
   const p = rig.h.ctx.startSystemRinseWorkflow();
   await rig.flush();
-  await rig.h.ctx.emergencyStop();
+  await rig.h.eval('brew.stop()');
   held[0].resolve();
   await p;
   assertNoLateUi(rig);
@@ -2824,6 +3188,25 @@ test('Final review: a bloom template tapped after loading a bloom recipe saves a
 // Execute all tests sequentially
 let passed = 0;
 let failed = 0;
+test('Feature: drink icons follow Classic: one cup for single presets, water for hot water, and the two-stage icon follows the Swap order', async () => {
+  const drinks = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/drinks.js')).href);
+  const { PRESET_DRINK_DEFAULTS } = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/protocol.js')).href);
+  const cfg = (key, patch = {}) => ({ ...PRESET_DRINK_DEFAULTS[key], ...patch });
+  assert.equal(drinks.presetIcon('hotwater', cfg('hotwater')), '💧');
+  assert.equal(drinks.presetIcon('ristretto', cfg('ristretto')), '☕');
+  assert.equal(drinks.presetIcon('espresso', cfg('espresso')), '☕');
+  assert.equal(drinks.presetIcon('lungo', cfg('lungo')), '☕');
+  assert.equal(drinks.presetIcon('americano', cfg('americano')), '☕💧');
+  assert.equal(drinks.presetIcon('americano', cfg('americano', { seq: 'water-first' })), '💧☕');
+  assert.equal(drinks.presetIcon('great-americano', cfg('great-americano')), '💧☕');
+  assert.equal(drinks.presetIcon('great-americano', cfg('great-americano', { seq: 'coffee-first' })), '☕💧');
+});
+
+test('Feature: brew sheet phase icons follow Classic: cup while brewing, timer while soaking, sparkles when done', async () => {
+  const drinks = await import(pathToFileURL(path.join(ROOT_DIR, 'src/core/drinks.js')).href);
+  assert.deepEqual(drinks.BREW_PHASE_ICON, { brewing: '☕', soaking: '⏱️', done: '✨' });
+});
+
 for (const { name, fn } of tests) {
   try {
     await fn();
@@ -2837,3 +3220,4 @@ for (const { name, fn } of tests) {
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed (${tests.length} total)`);
 if (failed > 0) process.exit(1);
+

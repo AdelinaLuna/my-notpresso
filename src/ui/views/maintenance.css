@@ -1,0 +1,76 @@
+/* Maintenance view: dial cup sizes, descaling guide, emptying guide. */
+[data-view="maintenance"] { display: flex; flex-direction: column; gap: 16px; }
+.descale-card { scroll-margin-top: 99px; } /* clear of the sticky app bar */
+.maint-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.maint-card :is(h2, h3, p, ul, ol, dl, dd) { margin: 0; }
+.maint-card h3 { font-size: 0.875rem; font-weight: 500; }
+.maint-card :is(ul, ol) { padding: 0; list-style: none; }
+.maint-card ol.maint-list { padding-inline-start: 24px; list-style: decimal; line-height: 1.6; }
+.maint-card m3e-form-field { width: 100%; }
+.maint-hint { font-size: 0.8125rem; color: var(--md-sys-color-on-surface-variant); }
+.maint-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.maint-badge {
+  padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem;
+  background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
+}
+.maint-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.maint-actions m3e-button { flex: 1 1 auto; }
+.maint-warning {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--app-status-warning); color: var(--app-status-warning);
+}
+
+.descale-stage {
+  display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 12px;
+  background: var(--md-sys-color-surface-container);
+}
+.descale-leds { display: flex; flex-wrap: wrap; gap: 6px; }
+.descale-leds li {
+  padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem;
+  border: 1px solid var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);
+}
+.descale-leds li.vis-led-on { border-color: var(--app-status-connected); color: var(--app-status-connected); }
+.descale-leds li.vis-led-warn { border-color: var(--app-status-warning); color: var(--app-status-warning); }
+.vis-led-blink, .vis-dial-blink { animation: maint-blink 1s steps(2, jump-none) infinite; }
+@keyframes maint-blink { to { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .vis-led-blink, .vis-dial-blink { animation: none; } }
+
+.descale-dials { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.descale-dials div { padding: 8px; border-radius: 8px; background: var(--md-sys-color-surface); }
+.descale-dials dt, .descale-expect dt { font-size: 0.75rem; color: var(--md-sys-color-on-surface-variant); }
+.descale-dials dd { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+.descale-dials .tank-acid { --m3e-progress-indicator-color: var(--app-status-warning); }
+.descale-dials .tank-fresh { --m3e-progress-indicator-color: var(--md-sys-color-primary); }
+.maint-card .descale-expect dd { margin: 0 0 8px; }
+
+.descale-handshake { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.descale-handshake li {
+  display: flex; flex-direction: column; padding: 8px; border-radius: 8px; font-size: 0.8125rem;
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.descale-steps { display: flex; flex-direction: column; gap: 6px; }
+.descale-step {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 10px; text-align: start;
+  font: inherit; font-size: 0.875rem; color: inherit; background: none; cursor: pointer;
+  border: 1px solid var(--md-sys-color-outline-variant); border-radius: 12px;
+}
+.descale-step > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.descale-step[aria-current] { border-color: var(--md-sys-color-primary); background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.descale-step[data-done] { color: var(--md-sys-color-on-surface-variant); }
+.descale-num {
+  flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);
+}
+.descale-step[data-done] .descale-num { background: none; box-shadow: inset 0 0 0 1px var(--app-status-connected); color: var(--app-status-connected); }
+.descale-step[aria-current] .descale-num { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+
+.maint-card table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; margin-bottom: 8px; }
+.maint-card :is(th, td) { padding: 6px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--md-sys-color-outline-variant); }
+
+/* Inside a card the panel's own padding would squeeze the tables at 360px. */
+.maint-card m3e-expansion-panel {
+  --m3e-expansion-panel-content-padding: 0;
+  --m3e-expansion-header-padding-left: 0;
+  --m3e-expansion-header-padding-right: 0;
+}
